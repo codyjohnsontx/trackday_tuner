@@ -57,8 +57,6 @@ const STUBS: Record<string, Record<string, unknown>> = {
       const jar = currentRequest.getStore();
       return jar ? cookieStore(jar) : outsideRequest('cookies');
     },
-    headers: async () => (currentRequest.getStore() ? new Headers() : outsideRequest('headers')),
-    draftMode: async () => (currentRequest.getStore() ? { isEnabled: false } : outsideRequest('draftMode')),
   },
   'server-only': {},
 };
