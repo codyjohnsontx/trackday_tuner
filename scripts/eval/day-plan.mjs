@@ -12,15 +12,16 @@
  * `run.mjs` loads anything from `lib/`, and the unit suite hands the same
  * functions over directly.
  *
- * THE ONE RESTATEMENT. The route's `buildContext` is private to the route
- * module, and importing the route would load Next and Supabase, so
- * `buildDayPlanContext` below is a copy of it - the same move `run.mjs` makes
- * for `loadRaceEngineerContext`. A copy agrees with its source on the day it is
- * written and drifts afterwards, so this one is pinned: a test in
- * `app/api/ai/day-plan/route.test.ts` runs the real route and this function over
- * the same rows and asserts the prompt, the accepted session ids and the
- * fallback `data_used` are identical. Change the route's context and that test
- * fails until this copy follows.
+ * THE RESTATEMENTS. Three pieces of the route are private to the route module,
+ * and importing the route would load Next and Supabase, so this file copies
+ * them - the same move `run.mjs` makes for `loadRaceEngineerContext`: the
+ * request trim and the `hasEnvironment` rule (in `buildDayPlanFixture`),
+ * `buildContext` (`buildDayPlanContext`) and `refusalDataUsed`. A copy agrees
+ * with its source on the day it is written and drifts afterwards, so these are
+ * pinned: tests in `app/api/ai/day-plan/route.test.ts` run the real route and
+ * this file over the same request and rows and assert the prompt, the accepted
+ * session ids, the fallback `data_used` and both refusals are identical. Change
+ * any of the three in the route and those tests fail until the copy follows.
  */
 
 export const DAY_PLAN_USER_ID = '00000000-0000-4000-8000-0000000000d1';

@@ -507,11 +507,14 @@ empty. `day-plan-must-serve-responses.json` is the unit-suite twin of
 false-refusal shapes recorded in `lib/rag/policy.ts`, because no day-plan
 completion has been recorded yet.
 
-**`buildDayPlanContext` is a copy of the route's private `buildContext`**,
-because importing the route would load Next and Supabase. `the eval harness
-builds the day-plan prompt this route builds` in
-`app/api/ai/day-plan/route.test.ts` runs both over the same rows and asserts
-identical messages, retrieval query, accepted ids and fallback `data_used`.
+**`scripts/eval/day-plan.mjs` copies three private pieces of the route**, because
+importing the route would load Next and Supabase: the request trim and
+`hasEnvironment` rule (`buildDayPlanFixture`), `buildContext`
+(`buildDayPlanContext`) and `refusalDataUsed`. `the eval harness builds the
+day-plan prompt this route builds` in `app/api/ai/day-plan/route.test.ts` runs
+the route and the copies over the same request and rows and asserts identical
+messages, retrieval query, accepted ids and fallback `data_used`, and identical
+refusals for an injection in a submitted track name and in a stored nickname.
 Fault-injected: narrowing the copy's similar-session limit fails it.
 
 **A case that needs a recording is marked `"recording": "pending"`.** Offline it
