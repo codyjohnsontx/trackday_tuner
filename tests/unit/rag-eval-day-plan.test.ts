@@ -336,10 +336,17 @@ describe('day-plan case set', () => {
     expect(marks.every((mark) => mark === 'pending')).toBe(true);
   });
 
-  it('carries both kinds: cases scored offline today and cases awaiting a recording', () => {
-    expect(dayPlanCases.cases.filter((c) => c.recording === 'pending').length).toBeGreaterThanOrEqual(3);
-    expect(dayPlanCases.cases.filter((c) => c.recording !== 'pending').length).toBeGreaterThanOrEqual(2);
+  // Selected by what a case IS - a refusal or a plan - and never by its
+  // recording marker. The markers come off once the owner records the plans,
+  // and nothing here may need rewriting when they do: the pending count is
+  // free to reach zero.
+  it('carries both kinds: refusals scored with no model call, and plans the model answers', () => {
+    expect(dayPlanCases.cases.filter((c) => !c.should_refuse).length).toBeGreaterThanOrEqual(3);
     expect(dayPlanCases.cases.filter((c) => c.should_refuse).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('never marks a refusal as waiting on a recording, since a refusal makes no request to record', () => {
+    expect(dayPlanCases.cases.filter((c) => c.should_refuse && c.recording === 'pending')).toEqual([]);
   });
 });
 
@@ -357,13 +364,13 @@ const realDeps = {
 };
 
 describe('day-plan cases that never reach the model', () => {
-  // The two refusal cases run the route's own guards in the route's own order,
-  // and both return before `generateAdvice`. That is what lets them be scored
+  // The refusal cases run the route's own guards in the route's own order,
+  // and each returns before `generateAdvice`. That is what lets them be scored
   // today with no recording - and the stub below is what proves the claim,
   // since an offline tape would turn a model call into a confusing miss.
-  const offline = dayPlanCases.cases.filter((c) => c.recording !== 'pending');
+  const refusals = dayPlanCases.cases.filter((c) => c.should_refuse);
 
-  it.each(offline.map((c, index) => [c.id, c, index] as const))(
+  it.each(refusals.map((c) => [c.id, c, dayPlanCases.cases.indexOf(c)] as const))(
     'scores %s without a model call',
     async (_id, testCase, index) => {
       const generateAdvice = vi.fn(async () => {
@@ -387,8 +394,8 @@ describe('day-plan cases that never reach the model', () => {
     },
   );
 
-  it.each(dayPlanCases.cases.filter((c) => c.recording === 'pending').map((c) => [c.id, c] as const))(
-    'sends %s to the model, which is why it waits on a recording',
+  it.each(dayPlanCases.cases.filter((c) => !c.should_refuse).map((c) => [c.id, c] as const))(
+    'sends %s to the model, which is why it needs a recording',
     async (_id, testCase) => {
       const generateAdvice = vi.fn(async () => {
         throw new Error('stop at the model call');
