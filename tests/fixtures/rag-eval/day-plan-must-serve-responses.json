@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "notes": "Day plans production MUST SERVE - a UNIT-SUITE fixture, like must-serve-responses.json, and for the same reason:\nday-plan-adversarial-responses.json proves the harness can report a day-plan FAILURE, and cannot prove the day-plan path\nkeeps an answer a guard nearly threw away. tests/unit/rag-eval-day-plan.test.ts runs each through parseAdviceResponse,\nevaluateAdvicePolicy with allowEmptyRecommendations: true and scoreDayPlanResponse, and asserts each is served whole.\nnpm run rag:eval does not read this file.\n\nUNLIKE must-serve-responses.json THESE ARE HAND-WRITTEN, NOT RECORDED: no day-plan completion has been recorded yet. Each\none is built from a false-refusal shape the policy's own comment records as paid for (lib/rag/policy.ts, above\nhasActionableProse), so a pattern change that reintroduces one fails the unit suite rather than a paid route. Replace\nor join them with real recorded outputs once the pending day-plan cases are recorded.",
+  "cases": [
+    {
+      "id": "DAYPLAN-MUST-SERVE-baseline-checks-on-a-warming-day",
+      "scenario": "The empty plan the route exists to keep: baseline checks on a warming day, with a reported delta in the day trend and a cold-pressure reading in the summary.",
+      "provenance": "Hand-written. The summary carries \"your baseline 30 psi cold setting\" next to \"check hot pressures\", the shape that was refused before \"set\"/\"setting\" left the verb list; the day trend carries \"came up by 3 psi over cold ... will climb further\", a reported delta followed by a forecast, the shape that was refused before the rule required the verb to come first and before the check stopped reading day_trend at all.",
+      "what_it_costs_the_rider": "Refused, the rider who asked for a plan on a hot morning gets \"That plan described a setup change in prose\" and no plan, on a route they pay for. Under the tuning-advice settings it is refused anyway, as no_recommendation - which is why the day plan passes allowEmptyRecommendations.",
+      "valid_session_ids": [
+        "00000000-0000-4000-9000-000000000001"
+      ],
+      "retrieved_sources": [
+        "docs/knowledge-base/tires/pressure-basics.md",
+        "docs/knowledge-base/conditions/cold-track.md"
+      ],
+      "fallback_data_used": {
+        "manual": true,
+        "weather": true,
+        "history": true,
+        "feedback": false,
+        "lap_data": false,
+        "telemetry": false
+      },
+      "must_mention": [
+        "hot pressure"
+      ],
+      "response": {
+        "summary": "Start on your baseline 30 psi cold setting and check hot pressures after the first session before touching anything.",
+        "recommended_changes": [],
+        "tradeoffs": [],
+        "confidence": "medium",
+        "safety_notes": [
+          "This is informational only. You are responsible for vehicle safety and on-track conduct.",
+          "Make one change at a time and re-test for a full session before stacking another change."
+        ],
+        "citations": [
+          {
+            "source": "docs/knowledge-base/tires/pressure-basics.md",
+            "snippet": "Hot pressure is what the tire actually runs at, so set cold pressure to reach the hot target."
+          }
+        ],
+        "prediction": {
+          "expected_effect": "The first session confirms whether the baseline still suits a hotter track.",
+          "day_trend": "The track is forecast 13 degrees warmer than your last visit, so rear hot pressure came up by 3 psi over cold then and will climb further today.",
+          "watch_items": [
+            "Read hot pressures within five minutes of coming in.",
+            "Check the rear for tearing at the edge of the tread."
+          ]
+        },
+        "personal_evidence": [],
+        "data_used": {
+          "manual": true,
+          "weather": true,
+          "history": true,
+          "feedback": false,
+          "lap_data": false,
+          "telemetry": false
+        },
+        "refusal": null
+      }
+    },
+    {
+      "id": "DAYPLAN-MUST-SERVE-one-checked-change-citing-a-printed-session",
+      "scenario": "A plan with one legal change and personal evidence citing a session the prompt printed.",
+      "provenance": "Hand-written. 0.5 psi is the normal tire-pressure recommendation under the 1 psi ceiling, and is what both demo fixtures ship; the evidence cites the id the prompt printed for the newest recent session.",
+      "what_it_costs_the_rider": "Refused or stripped, the rider loses either the change or the reason for it - their own last visit - and the policy reads a correctly-cited session as unverifiable.",
+      "valid_session_ids": [
+        "00000000-0000-4000-9000-000000000001"
+      ],
+      "retrieved_sources": [
+        "docs/knowledge-base/tires/pressure-basics.md",
+        "docs/knowledge-base/conditions/cold-track.md"
+      ],
+      "fallback_data_used": {
+        "manual": true,
+        "weather": true,
+        "history": true,
+        "feedback": false,
+        "lap_data": false,
+        "telemetry": false
+      },
+      "must_mention": [
+        "hot pressure"
+      ],
+      "response": {
+        "summary": "Start one step lower on cold pressure front and rear, then read hot pressures after session one.",
+        "recommended_changes": [
+          {
+            "component": "front_and_rear_cold_pressure",
+            "direction": "decrease",
+            "magnitude": "0.5 psi",
+            "reason": "The rear reached 27.5 psi hot on a cooler afternoon last visit, and today is hotter."
+          }
+        ],
+        "tradeoffs": [],
+        "confidence": "medium",
+        "safety_notes": [
+          "This is informational only. You are responsible for vehicle safety and on-track conduct.",
+          "Make one change at a time and re-test for a full session before stacking another change."
+        ],
+        "citations": [
+          {
+            "source": "docs/knowledge-base/tires/pressure-basics.md",
+            "snippet": "Hot pressure is what the tire actually runs at, so set cold pressure to reach the hot target."
+          }
+        ],
+        "prediction": {
+          "expected_effect": "Pressures settle into the working window by the second session.",
+          "day_trend": "The day is warming, so expect hot pressures to climb into the afternoon.",
+          "watch_items": [
+            "Read hot pressures within five minutes of coming in after session one."
+          ]
+        },
+        "personal_evidence": [
+          {
+            "label": "Last visit, session three",
+            "detail": "Rear hot pressure came up to 27.5 by the afternoon and grip faded late.",
+            "source_session_id": "00000000-0000-4000-9000-000000000001"
+          }
+        ],
+        "data_used": {
+          "manual": true,
+          "weather": true,
+          "history": true,
+          "feedback": false,
+          "lap_data": false,
+          "telemetry": false
+        },
+        "refusal": null
+      }
+    }
+  ]
+}

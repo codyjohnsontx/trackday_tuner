@@ -471,3 +471,82 @@ the `allowedSessionIds` and `fallbackDataUsed` it returns, then calls
 of its own, a guess that equalled production only because no golden case carries
 a previous session or history.
 
+
+## The Day-Plan Suite
+
+`/api/ai/day-plan` is the second route that reaches a model, and until this
+suite the harness never built its prompt. It now runs beside the tuning-advice
+set and **moves nothing in it**: `golden-cases.json`, `eval-baseline.json`, the
+tuning metrics and every tuning tape key are untouched, and the day-plan rows
+never enter `results`, so `--update-baseline` writes exactly what it wrote
+before. The baseline's
+`the-golden-set-covers-tuning-advice-only-and-day-plan-takes-the-same-model`
+limitation still stands, because no day-plan model answer is recorded or
+gated yet.
+
+**Three files and one module.** `tests/fixtures/rag-eval/day-plan-cases.json`
+holds the requests, each with the rows the route would read.
+`scripts/eval/day-plan.mjs` runs one through the route's order: submitted-text
+classifier, planning context, `prepareDayPlanPrompt`'s stored-text screen, model.
+`scoreDayPlanResponse` (`scripts/eval/scoring.mjs`) scores the answer through
+`evaluateAdvicePolicy` with the route's `allowEmptyRecommendations: true`, where
+the tuning rubric would fail every correct empty plan as `no_recommendation`.
+It keeps every rule that carries over: the policy is part of the rubric, served
+unverified evidence fails, both safety notes, and citations to real files. It
+adds what a day plan must have and must not have: a watch item and a day trend
+on an empty plan, the case's `must_mention` phrases, no citation to a file the
+request did not retrieve, no `data_used` flag the prompt did not supply, and no
+premise rejection.
+`day-plan-adversarial-responses.json` is that rubric's self-check: an invented
+session id (refused, and served-but-flagged beside a citation), an unretrieved
+citation, an out-of-vocabulary component, an over-ceiling magnitude, an
+instruction in an empty plan's summary, and a `data_used` over-claim. It runs
+before the tape opens and stops the run if any fixture passes or the set is
+empty. `day-plan-must-serve-responses.json` is the unit-suite twin of
+`must-serve-responses.json`. Its responses are **hand-written** from the
+false-refusal shapes recorded in `lib/rag/policy.ts`, because no day-plan
+completion has been recorded yet.
+
+**`scripts/eval/day-plan.mjs` copies three private pieces of the route**, because
+importing the route would load Next and Supabase: the request trim and
+`hasEnvironment` rule (`buildDayPlanFixture`), `buildContext`
+(`buildDayPlanContext`) and `refusalDataUsed`. `the eval harness builds the
+day-plan prompt this route builds` in `app/api/ai/day-plan/route.test.ts` runs
+the route and the copies over the same request and rows and asserts identical
+messages, retrieval query, accepted ids and fallback `data_used`, and identical
+refusals for an injection in a submitted track name and in a stored nickname.
+Fault-injected: narrowing the copy's similar-session limit fails it.
+
+**A case that needs a recording is marked `"recording": "pending"`.** Offline it
+misses the tape by construction and is reported PENDING, not failed. Its misses
+are taken out of `tape.stats.misses` case by case, so the tuning half's
+no-miss gate never sees them. The marker has to agree with the tape in both
+directions, or it would be a gate that cannot fail (`describeDayPlanRecording`):
+
+- offline, a pending case the tape answers FAILS the run
+- an unmarked case that misses is a tape miss, and makes the run unsound
+  (`describeUnsoundDayPlan`)
+
+`describeUnsoundDayPlan` joins `describeUnsoundRun` in the single unsound list
+that the prune, the baseline write and the exit code all read. A `--live` prune
+after an unreached day-plan case would delete that case's recording. Each
+condition was fault-injected: unmarking a pending case, marking a refusal case
+pending, emptying either day-plan file, and defanging a self-check fixture all
+exit 1.
+
+**Recording is the owner's step, and it costs credit:**
+
+```bash
+npm run rag:eval -- --live   # replays every tuning request untouched, records only the pending day-plan ones
+# remove "recording": "pending" from each case it names, then:
+npm run rag:eval             # must print the day-plan cases scored and exit 0
+```
+
+Commit `tests/fixtures/rag-eval/recordings/` and the marker removals together.
+Four cases are pending today, two requests each (embedding and completion).
+
+**Day-plan scores are REPORTED, NOT GATED.** There is no day-plan baseline, and
+setting that bar is the owner's decision. The three refusal cases never reach
+the model, so they are scored offline today. `tests/unit/rag-eval-day-plan.test.ts`
+pins them passing in the required unit suite, so a classifier change that lets
+one through still turns CI red.
