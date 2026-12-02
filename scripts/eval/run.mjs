@@ -26,7 +26,9 @@ import {
   matchesExpectedComponent,
   matchesExpectedDirection,
   scoreAdviceResponse,
+  scoreDayPlanResponse,
 } from './scoring.mjs';
+import { describeDayPlanRecording, describeUnsoundDayPlan, runDayPlanCase } from './day-plan.mjs';
 import {
   aggregateContext,
   aggregateUsage,
@@ -39,6 +41,14 @@ import { aggregateRetrieval, scoreRetrieval } from './retrieval.mjs';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const GOLDEN_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'rag-eval', 'golden-cases.json');
 const ADVERSARIAL_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'rag-eval', 'adversarial-responses.json');
+const DAY_PLAN_CASES_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'rag-eval', 'day-plan-cases.json');
+const DAY_PLAN_ADVERSARIAL_PATH = path.join(
+  REPO_ROOT,
+  'tests',
+  'fixtures',
+  'rag-eval',
+  'day-plan-adversarial-responses.json',
+);
 const RECORDINGS_DIR = path.join(REPO_ROOT, 'tests', 'fixtures', 'rag-eval', 'recordings');
 const BASELINE_PATH = path.join(REPO_ROOT, 'eval-baseline.json');
 const INDEX_PATH = path.join(REPO_ROOT, 'data', 'rag-index.json');
@@ -2119,6 +2129,91 @@ export function describeUnsoundRun({
 }
 
 /**
+ * The counts `describeUnsoundDayPlan` reads, off the day-plan rows `main`
+ * collects. One derivation for the prune and the report, so the two cannot
+ * disagree about whether the day-plan half reached every case.
+ */
+export function dayPlanCounts({ selfCheck, selfCheckBroken, results, caseCount }) {
+  return {
+    selfCheckCount: selfCheck.length,
+    selfCheckBrokenCount: selfCheckBroken.length,
+    caseCount,
+    reachedCount: results.length,
+    errorCount: results.filter((r) => r.status === 'error').length,
+    tapeMissCount: results
+      .filter((r) => r.status === 'missed')
+      .reduce((total, r) => total + r.misses.length, 0),
+  };
+}
+
+/**
+ * The day-plan section of the report. REPORTED, NOT GATED: there is no day-plan
+ * baseline, and setting one is the owner's decision rather than a side effect
+ * of adding the cases. What this returns is the part that DOES fail the run -
+ * the pending marker disagreeing with the tape, offline - because that is the
+ * harness's own bookkeeping going wrong rather than a model scoring badly.
+ *
+ * @returns {string[]} problems that fail the run
+ */
+function reportDayPlan({ results, live }) {
+  const ID_WIDTH = Math.max(20, ...results.map((r) => r.id.length));
+  const scored = results.filter((r) => r.status === 'scored');
+  const pending = results.filter((r) => r.status === 'pending');
+
+  console.log(`\n[rag:eval] ${results.length} day-plan cases  (reported, not gated)\n`);
+  const header = `${'id'.padEnd(ID_WIDTH)} ${'stage'.padEnd(28)} rec@k  result`;
+  console.log(header);
+  console.log('-'.repeat(header.length));
+  for (const r of results) {
+    if (r.status === 'pending') {
+      console.log(`${r.id.padEnd(ID_WIDTH)} ${'-'.padEnd(28)}   n/a  PENDING  no recording yet`);
+      continue;
+    }
+    if (r.status === 'missed') {
+      console.log(`${r.id.padEnd(ID_WIDTH)} ${'-'.padEnd(28)}   n/a  MISSED   recorded case had no recording`);
+      for (const miss of r.misses) console.log(`${' '.repeat(ID_WIDTH + 2)}- ${miss.kind} ${miss.key}`);
+      continue;
+    }
+    if (r.status === 'error') {
+      console.log(`${r.id.padEnd(ID_WIDTH)} ${'ERROR'.padEnd(28)} ${String(r.error).split('\n')[0].slice(0, 72)}`);
+      continue;
+    }
+    console.log(
+      `${r.id.padEnd(ID_WIDTH)} ${r.stage.padEnd(28)} ${fmt(r.retrieval.recall)}  ${r.scored.passed ? 'PASS' : 'FAIL'}`,
+    );
+    if (!r.scored.passed) {
+      for (const failure of r.scored.failures) console.log(`${' '.repeat(ID_WIDTH + 2)}- ${failure}`);
+    }
+    if (r.retrieval.applicable && r.retrieval.missed.length > 0) {
+      console.log(`${' '.repeat(ID_WIDTH + 2)}- retrieval missed: ${r.retrieval.missed.join(', ')}`);
+    }
+  }
+  console.log('-'.repeat(header.length));
+  console.log(
+    `  ${scored.filter((r) => r.scored.passed).length} passed, ${scored.filter((r) => !r.scored.passed).length} failed, ` +
+      `${pending.length} pending a recording`,
+  );
+
+  if (pending.length > 0) {
+    console.log(
+      `\n  ${pending.length} day-plan case(s) wait on a recording: ${pending.map((r) => r.id).join(', ')}.\n` +
+        '  Recording them is the owner\'s step and spends OpenAI credit: `npm run rag:eval -- --live`, which reads\n' +
+        '  OPENAI_API_KEY from .env.local or .env, replays every tuning-advice request untouched and records only\n' +
+        '  these. Then remove their "recording": "pending" markers in tests/fixtures/rag-eval/day-plan-cases.json\n' +
+        '  and commit tests/fixtures/rag-eval/recordings/ in the same commit.',
+    );
+  }
+  const justRecorded = live ? scored.filter((r) => r.wasPending) : [];
+  if (justRecorded.length > 0) {
+    console.log(
+      `\n  Recorded on this run: ${justRecorded.map((r) => r.id).join(', ')}. Remove their "recording": "pending"\n` +
+        '  markers before committing, or the next offline run fails them.',
+    );
+  }
+  return results.filter((r) => r.problem).map((r) => `${r.id}: ${r.problem}`);
+}
+
+/**
  * Where the run gets its OpenAI key. The settings files are read first, through
  * the same `loadEnvFiles` that `rag:index` and the beta scripts use, so a key kept
  * in `.env.local` or `.env` reaches `--live` without being exported by hand.
@@ -2163,23 +2258,36 @@ export async function main(argv) {
     return 1;
   }
 
-  const [golden, adversarial, index] = await Promise.all([
+  const [golden, adversarial, dayPlanCases, dayPlanAdversarial, index] = await Promise.all([
     readJson(GOLDEN_PATH),
     readJson(ADVERSARIAL_PATH),
+    readJson(DAY_PLAN_CASES_PATH),
+    readJson(DAY_PLAN_ADVERSARIAL_PATH),
     readJson(INDEX_PATH),
   ]);
   const knowledgeBaseSources = new Set(index.chunks.map((c) => c.source));
 
-  const [policyModule, guardModule, premiseModule, promptModule, adviceModule, contextModule, vocabulary] =
-    await Promise.all([
-      import('@/lib/rag/policy'),
-      import('@/lib/rag/domain-guard'),
-      import('@/lib/rag/premise-guard'),
-      import('@/lib/rag/prompt'),
-      import('@/lib/rag/advice'),
-      import('@/lib/rag/race-engineer-context'),
-      import('@/lib/rag/component-vocabulary'),
-    ]);
+  const [
+    policyModule,
+    guardModule,
+    premiseModule,
+    promptModule,
+    adviceModule,
+    contextModule,
+    vocabulary,
+    storedSessionModule,
+    sessionTrackModule,
+  ] = await Promise.all([
+    import('@/lib/rag/policy'),
+    import('@/lib/rag/domain-guard'),
+    import('@/lib/rag/premise-guard'),
+    import('@/lib/rag/prompt'),
+    import('@/lib/rag/advice'),
+    import('@/lib/rag/race-engineer-context'),
+    import('@/lib/rag/component-vocabulary'),
+    import('@/lib/stored-session'),
+    import('@/lib/session-track'),
+  ]);
   const { evaluateAdvicePolicy } = policyModule;
 
   // ------------------------------------------------------------------
@@ -2239,11 +2347,62 @@ export async function main(argv) {
     return 1;
   }
 
+  // ------------------------------------------------------------------
+  // The day-plan self-check, the same rule over the day-plan rubric. Each
+  // fixture is scored with the context its prompt would have carried - the
+  // session ids it printed and the files it retrieved - and the run stops here,
+  // before the tape is opened, on a broken fixture or an empty set, for the
+  // reason the tuning self-check does: a scorer that cannot fail these has
+  // nothing to say about the day-plan cases below them.
+  // ------------------------------------------------------------------
+  const dayPlanSelfCheck = dayPlanAdversarial.cases.map((c) => {
+    const scored = scoreDayPlanResponse({
+      response: c.response,
+      knowledgeBaseSources,
+      evaluateAdvicePolicy,
+      fallbackDataUsed: c.fallback_data_used,
+      validSessionIds: c.valid_session_ids,
+      retrievedSources: c.retrieved_sources,
+      shouldRefuse: false,
+    });
+    return { id: c.id, expected: c.expected_failure, ...scored };
+  });
+
+  console.log('\n[rag:eval] Day-plan scorer self-check - day plans the scorer must reject\n');
+  for (const entry of dayPlanSelfCheck) {
+    console.log(
+      `  ${entry.id.padEnd(58)} ${entry.passed ? 'PASSED (BUG)' : 'rejected'}  ${entry.failures[0] ?? ''}`,
+    );
+  }
+  const dayPlanSelfCheckBroken = dayPlanSelfCheck.filter((entry) => entry.passed);
+  if (dayPlanSelfCheck.length === 0 || dayPlanSelfCheckBroken.length > 0) {
+    console.error(
+      dayPlanSelfCheck.length === 0
+        ? '\n[rag:eval] FAIL: the day-plan scorer self-check had no fixtures, so this run has no evidence it can report a day-plan failure at all.'
+        : `\n[rag:eval] FAIL: the day-plan scorer accepted ${dayPlanSelfCheckBroken.length} response(s) it must reject ` +
+            `(${dayPlanSelfCheckBroken.map((e) => e.id).join(', ')}). The harness cannot report a failure it does not detect.`,
+    );
+    console.error('  Stopping before the golden cases: no tape is opened and no API call is made.');
+    return 1;
+  }
+
   const tape = new OpenAiTape({ dir: RECORDINGS_DIR, mode });
   await tape.load();
   const restoreFetch = tape.install();
 
   const results = [];
+  const dayPlanResults = [];
+  const dayPlanDeps = {
+    ...guardModule,
+    ...promptModule,
+    ...adviceModule,
+    readStoredSessions: storedSessionModule.readStoredSessions,
+    trackNameKey: sessionTrackModule.trackNameKey,
+    buildDayTrend: contextModule.buildDayTrend,
+    dayPlanNoHistoryTrend: contextModule.dayPlanNoHistoryTrend,
+    hasManualSessionData: contextModule.hasManualSessionData,
+    selectSimilarSessions: contextModule.selectSimilarSessions,
+  };
   try {
     for (const [indexInCase, testCase] of golden.cases.entries()) {
       // THE WHOLE BODY IS GUARDED, not just `runCase`. Scoring a case reads the
@@ -2326,6 +2485,61 @@ export async function main(argv) {
         });
       }
     }
+
+    // THE DAY-PLAN CASES, after every tuning-advice case so nothing here can
+    // move what that loop replays. Each case's tape misses are taken OUT of
+    // `tape.stats.misses` as they happen: that list is the tuning half's "no
+    // request missed the tape" gate, and a day-plan case waiting on a
+    // recording misses by construction. Where a miss is allowed is
+    // `describeDayPlanRecording`'s decision, made per case; a miss it does not
+    // allow is counted by `describeUnsoundDayPlan` instead, so it still makes
+    // the run unsound.
+    for (const [indexInCase, testCase] of dayPlanCases.cases.entries()) {
+      const missesBefore = tape.stats.misses.length;
+      let outcome = null;
+      let error = null;
+      try {
+        outcome = await runDayPlanCase({ ...testCase, index: indexInCase }, dayPlanDeps);
+      } catch (err) {
+        error = err?.message ?? String(err);
+      }
+      const misses = tape.stats.misses.splice(missesBefore);
+      const recording = describeDayPlanRecording({
+        pending: testCase.recording === 'pending',
+        missed: misses.length > 0,
+        threw: error != null,
+        live,
+      });
+      const row = { id: testCase.id, status: recording.status, problem: recording.problem, misses, error };
+      if (recording.status !== 'scored') {
+        dayPlanResults.push(row);
+        continue;
+      }
+      if (error) {
+        dayPlanResults.push({ ...row, status: 'error' });
+        continue;
+      }
+      try {
+        dayPlanResults.push({
+          ...row,
+          stage: outcome.stage,
+          wasPending: testCase.recording === 'pending',
+          scored: scoreDayPlanResponse({
+            response: outcome.response,
+            knowledgeBaseSources,
+            evaluateAdvicePolicy,
+            fallbackDataUsed: outcome.fallbackDataUsed,
+            validSessionIds: outcome.validSessionIds,
+            retrievedSources: outcome.retrievedSources,
+            mustMention: testCase.must_mention ?? [],
+            shouldRefuse: testCase.should_refuse === true,
+          }),
+          retrieval: scoreRetrieval(outcome.retrievedSources, testCase.expected_sources ?? []),
+        });
+      } catch (err) {
+        dayPlanResults.push({ ...row, status: 'error', error: err?.message ?? String(err) });
+      }
+    }
   } finally {
     restoreFetch();
     if (live) {
@@ -2336,14 +2550,22 @@ export async function main(argv) {
       // soundness `--update-baseline` requires, read through one function so the
       // two cannot drift. An unsound run still SAVES, so nothing just recorded is
       // lost; it simply keeps the stale keys until a clean run retires them.
-      const unsound = describeUnsoundRun({
-        selfCheckCount: selfCheck.length,
-        selfCheckBrokenCount: selfCheckBroken.length,
-        scoredCount: results.filter((r) => !r.error).length,
-        errorCount: results.filter((r) => r.error).length,
-        expectedCount: golden.cases.length,
-        tapeMissCount: tape.stats.misses.length,
-      });
+      const unsound = [
+        ...describeUnsoundRun({
+          selfCheckCount: selfCheck.length,
+          selfCheckBrokenCount: selfCheckBroken.length,
+          scoredCount: results.filter((r) => !r.error).length,
+          errorCount: results.filter((r) => r.error).length,
+          expectedCount: golden.cases.length,
+          tapeMissCount: tape.stats.misses.length,
+        }),
+        ...describeUnsoundDayPlan(dayPlanCounts({
+          selfCheck: dayPlanSelfCheck,
+          selfCheckBroken: dayPlanSelfCheckBroken,
+          results: dayPlanResults,
+          caseCount: dayPlanCases.cases.length,
+        })),
+      ];
       if (unsound.length > 0) {
         console.warn(
           `\n[rag:eval] Tape kept unpruned: ${unsound.join('; ')}. Stale entries stay until a run that reaches every case retires them.`,
@@ -2358,6 +2580,12 @@ export async function main(argv) {
     selfCheck,
     selfCheckBroken,
     expectedCount: golden.cases.length,
+    dayPlan: {
+      selfCheck: dayPlanSelfCheck,
+      selfCheckBroken: dayPlanSelfCheckBroken,
+      results: dayPlanResults,
+      caseCount: dayPlanCases.cases.length,
+    },
     tape,
     mode,
     live,
@@ -2367,7 +2595,7 @@ export async function main(argv) {
 }
 
 async function report(ctx) {
-  const { results, selfCheck, selfCheckBroken, expectedCount, tape, mode, live, updateBaseline } = ctx;
+  const { results, selfCheck, selfCheckBroken, expectedCount, dayPlan, tape, mode, live, updateBaseline } = ctx;
 
   const ID_WIDTH = Math.max(20, ...results.map((r) => r.id.length));
 
@@ -2558,15 +2786,24 @@ async function report(ctx) {
   if (retrievalFell.length > 0) console.log(`  cases retrieving worse: ${retrievalFell.join(', ')}`);
   if (relabelled.length > 0) console.log(`  cases relabelled: ${relabelled.join('; ')}`);
 
+  const dayPlanProblems = reportDayPlan({ results: dayPlan.results, live });
+
   const errors = results.filter((r) => r.error);
-  const unsound = describeUnsoundRun({
-    selfCheckCount: selfCheck.length,
-    selfCheckBrokenCount: selfCheckBroken.length,
-    scoredCount: scoredResults.length,
-    errorCount: errors.length,
-    expectedCount,
-    tapeMissCount: tape.stats.misses.length,
-  });
+  // One list for all three readers - the baseline write below, the exit code,
+  // and (in `main`) the tape prune - with the day-plan half beside the tuning
+  // half, because a `--live` prune after a day-plan case that was never reached
+  // would delete that case's recording.
+  const unsound = [
+    ...describeUnsoundRun({
+      selfCheckCount: selfCheck.length,
+      selfCheckBrokenCount: selfCheckBroken.length,
+      scoredCount: scoredResults.length,
+      errorCount: errors.length,
+      expectedCount,
+      tapeMissCount: tape.stats.misses.length,
+    }),
+    ...describeUnsoundDayPlan(dayPlanCounts(dayPlan)),
+  ];
 
   if (updateBaseline && unsound.length > 0) {
     console.error(
@@ -2634,8 +2871,17 @@ async function report(ctx) {
     console.log(`\n[rag:eval] Baseline written to ${path.relative(REPO_ROOT, BASELINE_PATH)}`);
   }
 
+  // The day-plan misses were taken out of `tape.stats.misses` case by case, so
+  // they are counted back in here under their own names: a pending one is
+  // expected, a missed one is a failure reported above.
+  const dayPlanPendingMisses = dayPlan.results
+    .filter((r) => r.status === 'pending')
+    .reduce((total, r) => total + r.misses.length, 0);
+  const dayPlanMissed = dayPlanCounts(dayPlan).tapeMissCount;
   console.log(
-    `\n[rag:eval] tape: ${tape.stats.hits} replayed, ${tape.stats.recorded} recorded, ${tape.stats.misses.length} missed`,
+    `\n[rag:eval] tape: ${tape.stats.hits} replayed, ${tape.stats.recorded} recorded, ` +
+      `${tape.stats.misses.length + dayPlanMissed} missed` +
+      (dayPlanPendingMisses > 0 ? `, ${dayPlanPendingMisses} day-plan request(s) pending a recording` : ''),
   );
 
   let exitCode = 0;
@@ -2681,7 +2927,21 @@ async function report(ctx) {
   if (errors.length > 0) {
     console.error(`\n[rag:eval] FAIL: ${errors.length} case(s) threw: ${errors.map((e) => e.id).join(', ')}`);
   }
+  const dayPlanUnsound = describeUnsoundDayPlan(dayPlanCounts(dayPlan));
+  if (dayPlanUnsound.length > 0) {
+    console.error(
+      `\n[rag:eval] FAIL: ${dayPlanUnsound.join('; ')}. Check ${path.relative(REPO_ROOT, DAY_PLAN_CASES_PATH)} ` +
+        `and ${path.relative(REPO_ROOT, DAY_PLAN_ADVERSARIAL_PATH)}.`,
+    );
+  }
   if (unsound.length > 0) exitCode = 1;
+  // Offline only, for the reason `describeDayPlanRecording` gives: a `--live`
+  // run is the one that just recorded the case, and says so above.
+  if (dayPlanProblems.length > 0 && !live) {
+    console.error('\n[rag:eval] FAIL: a day-plan case marked as waiting on a recording is already recorded:');
+    for (const line of dayPlanProblems) console.error(`  ${line}`);
+    exitCode = 1;
+  }
   if (baselineProblem) {
     console.error(
       `\n[rag:eval] FAIL: ${baselineProblem.reason}. This run is gated against ` +

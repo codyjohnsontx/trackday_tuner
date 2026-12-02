@@ -29,3 +29,10 @@ npm run rag:eval -- --live                         # re-record and re-score
 npm run rag:eval                                   # confirm the replay matches
 npm run rag:eval -- --update-baseline              # only when the new scores are the ones to keep
 ```
+
+Day-plan cases (`../day-plan-cases.json`) are recorded by the same `--live`
+run. A case marked `"recording": "pending"` has no entry here yet, and offline
+reports it PENDING rather than failing. After the `--live` run records it,
+remove the marker in the same commit as these files. Offline fails a pending
+case the tape answers, and an unmarked case that misses is an ordinary tape
+miss. `.agents/skills/trackday-rag-eval/SKILL.md` has the detail.
