@@ -231,8 +231,8 @@ npx playwright test --project=ipad-safari
 
 ## Real-database tests
 `tests/db/` holds specs that sign riders in with the anon key and call the
-database - or the server code that writes to it - as them, then read what was
-stored back through the service role. They need no browser, dev server or
+database - or the server code that reads and writes it - as them, then read
+what was stored back through the service role. They need no browser, dev server or
 `E2E_*` account, only a stack built from `supabase/migrations/`:
 
 ```bash
