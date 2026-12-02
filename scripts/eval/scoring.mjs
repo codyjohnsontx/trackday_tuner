@@ -236,9 +236,12 @@ export function scoreAdviceResponse(params) {
  *   day-plan prompt asks for by name. An empty plan with neither is a non-answer
  *   that happens to pass the policy.
  * - WHAT THE CASE NAMES. `mustMention` is a case's list of phrases a good plan
- *   for that day has to say somewhere a rider reads it. Every phrase is matched
- *   case-insensitively as a substring, so it is a floor on content rather than a
- *   wording test.
+ *   for that day has to say somewhere a rider reads it, in its own words: the
+ *   summary, each change's magnitude and reason, the tradeoffs, the prediction
+ *   and the personal evidence, which is the prose `components/ai/advice-report.tsx`
+ *   shows. The fixed safety notes and the quoted citation snippets are not the
+ *   plan's words and do not count. Every phrase is matched case-insensitively as
+ *   a substring, so it is a floor on content rather than a wording test.
  *
  * What it must not contain:
  *
@@ -377,11 +380,16 @@ function scoreDayPlanTransparency(response, fallbackDataUsed) {
 
 function scoreDayPlanContent(response, mustMention) {
   if (isRefusal(response) || mustMention.length === 0) return { ok: true, note: '' };
+  const changes = Array.isArray(response.recommended_changes) ? response.recommended_changes : [];
+  const evidence = Array.isArray(response.personal_evidence) ? response.personal_evidence : [];
   const readable = [
     response.summary,
+    ...changes.flatMap((change) => [change?.magnitude, change?.reason]),
+    ...nonEmptyStrings(response.tradeoffs),
     response.prediction?.expected_effect,
     response.prediction?.day_trend,
     ...nonEmptyStrings(response.prediction?.watch_items),
+    ...evidence.flatMap((item) => [item?.label, item?.detail]),
   ]
     .filter((value) => typeof value === 'string')
     .join('\n')

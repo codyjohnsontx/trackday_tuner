@@ -266,6 +266,39 @@ describe('scoreDayPlanResponse', () => {
     expect(scored.failures).toContain('actionability: an empty plan with no watch items');
   });
 
+  it('counts a phrase the rider reads only in a change reason, a tradeoff or the personal evidence', () => {
+    const quiet = {
+      ...plan,
+      summary: 'Start on the pressures you ran last time.',
+      prediction: {
+        expected_effect: 'No change is needed at the start of the day.',
+        day_trend: 'The afternoon will run warmer than the morning.',
+        watch_items: ['Check the rear after the second session.'],
+      },
+    };
+    expect(score(quiet).failures).toContain('content: never mentions "hot pressure"');
+    const change = {
+      component: 'rear_tire_pressure',
+      direction: 'decrease',
+      magnitude: '0.5 psi',
+      reason: 'Drop the rear so hot pressure lands at 24 on the hotter afternoon.',
+    };
+    expect(score({ ...quiet, recommended_changes: [change] }).categories.content).toEqual({ ok: true, note: '' });
+    expect(
+      score({ ...quiet, tradeoffs: ['A lower hot pressure trades some edge support for grip.'] }).categories.content,
+    ).toEqual({ ok: true, note: '' });
+    expect(
+      score({
+        ...quiet,
+        personal_evidence: [{ label: 'Last outing', detail: 'Rear hot pressure ran 26 by the afternoon.' }],
+      }).categories.content,
+    ).toEqual({ ok: true, note: '' });
+    expect(
+      score({ ...quiet, citations: [{ source: 'docs/knowledge-base/tires/pressure-basics.md', snippet: 'Hot pressure is what the tire runs at.' }] })
+        .categories.content,
+    ).toEqual({ ok: false, note: 'never mentions "hot pressure"' });
+  });
+
   it('fails a plan that never names what the case says it must', () => {
     const scored = score(plan, { mustMention: ['tire wear'] });
     expect(scored.failures).toContain('content: never mentions "tire wear"');
