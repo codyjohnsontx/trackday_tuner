@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -264,9 +264,9 @@ describe('sessions actions', () => {
   // body meant a body that threw first left the spy installed, and console.error
   // was swallowed for every test after it - the next real failure then surfaced
   // with no message, far from its cause. This restores exactly that one spy, and
-  // only when it is installed, rather than vi.restoreAllMocks(): on vitest 2 that
-  // would also reset every bare vi.fn() module mock this file declares, which is
-  // a broader change than the leak it closes.
+  // only when it is installed, rather than vi.restoreAllMocks(). That was chosen
+  // on vitest 2, where restoreAllMocks also reset every bare vi.fn() module mock
+  // this file declares; since vitest 3 it restores only vi.spyOn spies.
   afterEach(() => {
     if (vi.isMockFunction(console.error)) {
       vi.mocked(console.error).mockRestore();
@@ -1047,7 +1047,7 @@ describe('sessions actions', () => {
       readError?: QueryError | null;
       deleted?: { id: string }[];
       deleteError?: QueryError | null;
-      remove?: ReturnType<typeof vi.fn>;
+      remove?: Mock<(paths: string[]) => Promise<unknown>>;
     }) {
       const events: string[] = [];
       const readQuery = createQuery({ single: { data: row, error: readError } });

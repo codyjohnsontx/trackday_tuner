@@ -8,7 +8,7 @@ description: "Use when adding, changing, or interpreting trackday_tuner unit, da
 `vitest.config.ts` collects `app/**`, `lib/**` and `tests/unit/**` only, and the
 project has no React testing library and no DOM, so **nothing in the unit suite is
 interactive**. A suite can still `renderToStaticMarkup` a component and read the
-attributes back - `vitest.config.ts` sets `esbuild.jsx: 'automatic'` so an imported
+attributes back - `vitest.config.ts` sets `oxc.jsx.runtime: 'automatic'` so an imported
 `.tsx` compiles whatever `jsx` Next writes into tsconfig (`preserve` until Next
 15, which failed one with `React is not defined`; `react-jsx` since 16). That
 reaches structural facts about one render

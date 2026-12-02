@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { BOOK_ID, INVOICE_ID, PHOTO_ID, TINY_JPEG, entry, pageCount, pdfText, photo, threeEntryBook } from '@/tests/fixtures/service-book-pdf-book';
 
 const { createAdminClient, openShare, loadSharedBook } = vi.hoisted(() => ({
@@ -34,7 +34,7 @@ function admin({ limited = false } = {}) {
 }
 
 const realFetch = globalThis.fetch;
-let fetchMock: ReturnType<typeof vi.fn>;
+let fetchMock: Mock<typeof fetch>;
 
 beforeEach(() => {
   openShare.mockResolvedValue({ kind: 'open', bookId: BOOK_ID });

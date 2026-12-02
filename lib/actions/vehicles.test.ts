@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -65,7 +65,7 @@ function createQuery(response: QueryResponse = {}) {
   return query;
 }
 
-type StorageRemove = ReturnType<typeof vi.fn>;
+type StorageRemove = Mock<(paths: string[]) => Promise<unknown>>;
 type RpcResponse = { data: unknown; error: { message: string; code?: string } | null };
 
 /**
