@@ -31,11 +31,12 @@ export default defineConfig({
       // Vitest 4 dropped `coverage.all` and by default reports only the files a
       // test happened to load, which would quietly shrink what the thresholds
       // below measure. These two lists keep the Vitest 2 scope: every source
-      // file, untested ones included, less tests, typings, build output and
-      // the vite, vitest and eslint configs (309 files when this was written).
+      // file, untested ones included, less tests, typings, dot directories
+      // (build output, local agent worktrees) and the vite, vitest and eslint
+      // configs (309 files when this was written).
       include: ['**/*.{js,cjs,mjs,ts,cts,mts,jsx,tsx}'],
       exclude: [
-        '.next/**',
+        `${__dirname}/**/.*/**`,
         'coverage/**',
         'tests/**',
         '**/*.d.ts',
