@@ -1672,8 +1672,16 @@ describe('the eval harness builds the day-plan prompt this route builds', () => 
     const sessionNotes = 'Grip faded late in the session once the rear came up to temperature.';
     const feedbackNotes = 'Rear slid on the exit of the long left.';
     const memorySummary = 'Rear runs hot on this bike in the afternoon.';
+    // Nine stored sessions in all, within the route's read of ten, so the
+    // similar-session limit actually drops some and a drifted copy of it
+    // changes the compared prompt.
     const olderSessions = [
       { id: OLDER_SESSION_ID, date: '2026-07-20', start_time: '09:30:00' },
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `88888888-8888-4888-8888-00000000000${i}`,
+        date: `2026-07-0${i + 1}`,
+        start_time: '09:30:00',
+      })),
     ];
     createClient.mockResolvedValue(
       createServerClient({ sessionNotes, feedbackNotes, memorySummary, olderSessions }),
@@ -1763,6 +1771,7 @@ describe('the eval harness builds the day-plan prompt this route builds', () => 
     expect(routePrepared.messages(retrieved)[1].content).toContain(OLDER_SESSION_ID);
     expect(routePrepared.messages(retrieved)[1].content).toContain(feedbackNotes);
     expect(routePrepared.screenedContext.similarSessions.length).toBeGreaterThan(0);
+    expect(routePrepared.screenedContext.similarSessions.length).toBeLessThan(recentSessions.length);
 
     expect(harnessPrepared.messages(retrieved)).toEqual(routePrepared.messages(retrieved));
     expect(harnessPrepared.retrieval).toEqual(routePrepared.retrieval);
