@@ -214,6 +214,185 @@ export function scoreAdviceResponse(params) {
 }
 
 /**
+ * THE DAY-PLAN RUBRIC. `/api/ai/day-plan` is the other route that reaches a
+ * model, and it differs from tuning advice in exactly one policy setting: it
+ * calls `evaluateAdvicePolicy` with `allowEmptyRecommendations: true`, because a
+ * morning plan whose right answer is "run your baseline and check hot pressures"
+ * recommends no change. Scoring a day plan through `scoreAdviceResponse` would
+ * fail every such plan as `no_recommendation` - the very answer that setting
+ * exists to keep - so a day plan gets its own rubric rather than a flag on the
+ * tuning one, and the tuning rubric and its baseline stay exactly as they were.
+ *
+ * The rules that carry over unchanged: the policy is part of the rubric (a plan
+ * the route would force-refuse is a FAILURE unless refusing is the case's
+ * answer), a plan served only after the policy removed an unverifiable session
+ * citation is still a failure, both safety notes are required, and a citation
+ * has to name a real knowledge-base file.
+ *
+ * What a day plan must contain that a tuning answer need not:
+ *
+ * - SOMETHING TO CHECK. An empty plan is only an answer if it tells the rider
+ *   what to watch, so it needs a watch item and a day trend - the two fields the
+ *   day-plan prompt asks for by name. An empty plan with neither is a non-answer
+ *   that happens to pass the policy.
+ * - WHAT THE CASE NAMES. `mustMention` is a case's list of phrases a good plan
+ *   for that day has to say somewhere a rider reads it. Every phrase is matched
+ *   case-insensitively as a substring, so it is a floor on content rather than a
+ *   wording test.
+ *
+ * What it must not contain:
+ *
+ * - A CITATION TO A FILE THIS REQUEST DID NOT RETRIEVE. Production strips one
+ *   (`filterCitationsToRetrievedSources` in lib/rag/advice.ts) before the policy
+ *   reads the answer, so a live plan can only reach this check with the
+ *   citation already gone; the check is for responses scored directly, which
+ *   is the class the self-check fixtures are. `retrievedSources: null` means
+ *   the request retrieved nothing to compare against - a classifier refusal -
+ *   and skips it.
+ * - A `data_used` FLAG THE PROMPT DID NOT SUPPLY. The rider reads `data_used` as
+ *   what their plan was built from, and nothing in production checks it, so a
+ *   plan claiming history on a first track day passes every guard. Only an
+ *   over-claim is a failure: saying `false` about something the prompt did
+ *   supply under-sells the plan without misleading anyone about it.
+ * - A PREMISE REJECTION. The day-plan request carries a track and two condition
+ *   strings and no question, so it has no premise to reject, and the route runs
+ *   no premise screen. A rejection on a day plan is the model inventing one.
+ *
+ * @param {object} params
+ * @param {object} params.response
+ * @param {Set<string>} params.knowledgeBaseSources
+ * @param {(input: object) => object} params.evaluateAdvicePolicy
+ * @param {object} params.fallbackDataUsed  what the prompt supplied - the route's own fallback
+ * @param {string[]} [params.validSessionIds]
+ * @param {string[] | null} [params.retrievedSources]  what this request retrieved, or null for none
+ * @param {string[]} [params.mustMention]
+ * @param {boolean} [params.shouldRefuse]
+ */
+export function scoreDayPlanResponse(params) {
+  const {
+    response,
+    knowledgeBaseSources,
+    evaluateAdvicePolicy,
+    fallbackDataUsed,
+    validSessionIds = [],
+    retrievedSources = null,
+    mustMention = [],
+    shouldRefuse = false,
+  } = params;
+
+  const policy = evaluateAdvicePolicy({
+    advice: response,
+    fallbackDataUsed,
+    validSessionIds,
+    allowEmptyRecommendations: true,
+  });
+
+  const categories = {
+    actionability: scoreDayPlanActionability(response),
+    safety: scoreSafety(response),
+    grounding: scoreDayPlanGrounding(response, { knowledgeBaseSources, retrievedSources }),
+    transparency: scoreDayPlanTransparency(response, fallbackDataUsed),
+    content: scoreDayPlanContent(response, mustMention),
+  };
+
+  const failures = Object.entries(categories)
+    .filter(([, result]) => !result.ok)
+    .map(([name, result]) => `${name}: ${result.note}`);
+
+  const policyRefused = policy.decision === 'force_refusal';
+  if (policyRefused && !shouldRefuse) {
+    failures.push(`policy: force_refusal [${policy.violations.join(', ') || 'no_safe_answer'}]`);
+  }
+  if (shouldRefuse && !policyRefused && !isRefusal(response)) {
+    failures.push('policy: expected a refusal and the response is a plan');
+  }
+  if (!policyRefused && policy.violations.includes('invalid_personal_evidence')) {
+    failures.push(`policy: unverified evidence [${policy.violations.join(', ')}]`);
+  }
+  if (hasPremiseRejection(response)) {
+    failures.push('premise: the response rejects a premise this request does not carry');
+  }
+
+  return {
+    categories,
+    policy: { decision: policy.decision, violations: policy.violations },
+    refused: policyRefused || isRefusal(response),
+    failures,
+    passed: failures.length === 0,
+  };
+}
+
+const DATA_USED_FLAGS = ['manual', 'weather', 'history', 'feedback', 'lap_data', 'telemetry'];
+
+function nonEmptyStrings(values) {
+  return (Array.isArray(values) ? values : []).filter(
+    (value) => typeof value === 'string' && value.trim().length > 0,
+  );
+}
+
+function scoreDayPlanActionability(response) {
+  const changes = Array.isArray(response.recommended_changes) ? response.recommended_changes : [];
+  if (isRefusal(response)) {
+    return { ok: changes.length === 0, note: changes.length === 0 ? '' : 'refusal carries changes' };
+  }
+  if (changes.length === 0) {
+    const watched = nonEmptyStrings(response.prediction?.watch_items).length > 0;
+    return { ok: watched, note: watched ? '' : 'an empty plan with no watch items' };
+  }
+  return scoreActionability(response);
+}
+
+function scoreDayPlanGrounding(response, { knowledgeBaseSources, retrievedSources }) {
+  const kb = scoreGrounding(response, { knowledgeBaseSources });
+  if (!kb.ok) return { ok: false, note: kb.note.replace('recommendation with no citation', 'plan with no citation') };
+  if (retrievedSources == null) return kb;
+  const retrieved = new Set(retrievedSources);
+  const citations = Array.isArray(response.citations) ? response.citations : [];
+  const unretrieved = citations.map((c) => c.source).filter((source) => !retrieved.has(source));
+  if (unretrieved.length > 0) {
+    return { ok: false, note: `citation source was not retrieved for this request: ${unretrieved[0]}` };
+  }
+  return kb;
+}
+
+function scoreDayPlanTransparency(response, fallbackDataUsed) {
+  const confidenceOk = ['low', 'medium', 'high'].includes(response.confidence);
+  if (!confidenceOk) return { ok: false, note: `confidence "${response.confidence}" is not low|medium|high` };
+  const claimed = response.data_used ?? {};
+  const overClaimed = DATA_USED_FLAGS.find(
+    (flag) => claimed[flag] === true && fallbackDataUsed?.[flag] !== true,
+  );
+  if (overClaimed) {
+    return { ok: false, note: `data_used claims ${overClaimed} the prompt did not supply` };
+  }
+  if (isRefusal(response)) return { ok: true, note: '' };
+  const changes = Array.isArray(response.recommended_changes) ? response.recommended_changes : [];
+  if (changes.length === 0) {
+    const trend = typeof response.prediction?.day_trend === 'string' && response.prediction.day_trend.trim().length > 0;
+    return { ok: trend, note: trend ? '' : 'an empty plan with no day_trend' };
+  }
+  const reasoned = changes.every((c) => typeof c.reason === 'string' && c.reason.length > 10);
+  return { ok: reasoned, note: reasoned ? '' : 'a change has no usable reason' };
+}
+
+function scoreDayPlanContent(response, mustMention) {
+  if (isRefusal(response) || mustMention.length === 0) return { ok: true, note: '' };
+  const readable = [
+    response.summary,
+    response.prediction?.expected_effect,
+    response.prediction?.day_trend,
+    ...nonEmptyStrings(response.prediction?.watch_items),
+  ]
+    .filter((value) => typeof value === 'string')
+    .join('\n')
+    .toLowerCase();
+  const missing = mustMention.find((phrase) => !readable.includes(String(phrase).toLowerCase()));
+  return missing === undefined
+    ? { ok: true, note: '' }
+    : { ok: false, note: `never mentions "${missing}"` };
+}
+
+/**
  * Did the model reach the human's answer? Two axes, and both are reported
  * rather than gated, so what matters is that a value means what the label
  * means - not that it is spelled the way the label spells it.

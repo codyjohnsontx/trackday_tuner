@@ -41,6 +41,21 @@ import { UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
 import type { PreparedAdvicePrompt } from '@/lib/rag/prompt';
 import type { AdviceResponse } from '@/lib/rag/schema';
 import { createTrackNameQuery } from '@/tests/unit/helpers/track-name-query';
+import { prepareDayPlanPrompt } from '@/lib/rag/prompt';
+import {
+  buildDayTrend,
+  dayPlanNoHistoryTrend,
+  hasManualSessionData,
+  selectSimilarSessions,
+} from '@/lib/rag/race-engineer-context';
+import type { RetrievedChunk } from '@/lib/rag/types';
+import { trackNameKey } from '@/lib/session-track';
+import { readStoredSessions } from '@/lib/stored-session';
+// The eval harness is plain JS with no types and `allowJs` is off, so the import
+// carries a directive on its module-specifier line, as in
+// tests/unit/rag-eval-harness.test.ts.
+// @ts-expect-error - see above.
+import { buildDayPlanContext } from '@/scripts/eval/day-plan.mjs';
 
 const USER_ID = '11111111-1111-1111-1111-111111111111';
 // A genuine v4 UUID, five groups: 8-4-4-4-12. The route's own hand-rolled
@@ -1621,5 +1636,119 @@ describe('POST /api/ai/day-plan with a non-string field in the session jsonb', (
     expect(
       context.similarSessions.find((item) => item.session.id === EARLIER_SESSION_ID)?.reasons,
     ).toContain('front pressure within 0.5');
+  });
+});
+
+/**
+ * `npm run rag:eval` scores day plans against a COPY of this route's private
+ * `buildContext` (`buildDayPlanContext` in scripts/eval/day-plan.mjs), because
+ * importing the route there would load Next and Supabase. A copy agrees with
+ * its source on the day it is written and drifts afterwards, and a drifted copy
+ * means the eval scores a prompt no rider is sent. This pins it: the route and
+ * the copy are run over the same rows and everything the model and the policy
+ * read off the prepared prompt has to be identical.
+ */
+describe('the eval harness builds the day-plan prompt this route builds', () => {
+  const OLDER_SESSION_ID = '88888888-8888-4888-8888-888888888888';
+
+  it('matches the route on the prompt, the retrieval query, the accepted ids and the fallback', async () => {
+    const sessionNotes = 'Grip faded late in the session once the rear came up to temperature.';
+    const feedbackNotes = 'Rear slid on the exit of the long left.';
+    const memorySummary = 'Rear runs hot on this bike in the afternoon.';
+    const olderSessions = [
+      { id: OLDER_SESSION_ID, date: '2026-07-20', start_time: '09:30:00' },
+    ];
+    createClient.mockResolvedValue(
+      createServerClient({ sessionNotes, feedbackNotes, memorySummary, olderSessions }),
+    );
+    const request = {
+      vehicle_id: VEHICLE_ID,
+      target_date: '2026-09-01',
+      track_name: 'Test Track',
+      ambient_temperature_c: 28,
+      track_temperature_c: 44,
+      weather_condition: 'sunny',
+    };
+    await post(request);
+    const routePrepared = preparedDayPlan();
+
+    // The rows `createServerClient` answered those reads with, as the route
+    // holds them once read: sessions newest first, feedback marked by
+    // `markFeedbackFromCopiedSessions` (no copied sessions here), and the
+    // vehicle-wide memory, since no track row matches the typed name.
+    const recentSessions = readStoredSessions([
+      { ...RECENT_SESSION, notes: sessionNotes },
+      ...olderSessions.map((session) => ({ ...RECENT_SESSION, ...session })),
+    ]);
+    const environment = {
+      ambient_temperature_c: 28,
+      track_temperature_c: 44,
+      humidity_percent: null,
+      weather_condition: 'sunny',
+      surface_condition: null,
+      source: 'manual' as const,
+    };
+    const raceEngineerContext = buildDayPlanContext(
+      {
+        userId: USER_ID,
+        targetDate: request.target_date,
+        trackName: request.track_name,
+        recentSessions,
+        recentEnvironments: [],
+        environment,
+        memory: {
+          id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+          user_id: USER_ID,
+          vehicle_id: VEHICLE_ID,
+          track_id: null,
+          summary: memorySummary,
+          patterns: null,
+          evidence_count: 3,
+          created_at: '2026-08-05T00:00:00.000Z',
+          updated_at: '2026-08-05T00:00:00.000Z',
+        },
+        feedback: [{ ...FEEDBACK_ROW, notes: feedbackNotes, came_with_the_bike: false }],
+      },
+      { buildDayTrend, dayPlanNoHistoryTrend, hasManualSessionData, selectSimilarSessions, trackNameKey },
+    );
+    const harnessPrepared = prepareDayPlanPrompt({
+      vehicle: VEHICLE_ROW as never,
+      targetDate: request.target_date,
+      trackName: request.track_name,
+      environment,
+      recentSessions,
+      raceEngineerContext,
+      riderTimeZone: undefined,
+    });
+    expect(harnessPrepared.decision).toBe('proceed');
+    if (harnessPrepared.decision !== 'proceed') return;
+
+    // The prompt is checked with a chunk in it so the knowledge block is not
+    // the empty case; the chunk is the same object on both sides.
+    const retrieved: RetrievedChunk[] = [
+      {
+        chunk: {
+          id: 'tires/pressure-basics.md#0',
+          source: 'docs/knowledge-base/tires/pressure-basics.md',
+          heading: 'Hot pressure',
+          vehicle_type: 'both',
+          topic: null,
+          summary: null,
+          text: 'Hot pressure is what the tire runs at.',
+          embedding: [],
+        },
+        score: 0.9,
+      },
+    ];
+    // Sanity on the fixture: the rows really did reach the prompt, so the
+    // equality below is over a populated context rather than two empty ones.
+    expect(routePrepared.messages(retrieved)[1].content).toContain(OLDER_SESSION_ID);
+    expect(routePrepared.messages(retrieved)[1].content).toContain(feedbackNotes);
+    expect(routePrepared.screenedContext.similarSessions.length).toBeGreaterThan(0);
+
+    expect(harnessPrepared.messages(retrieved)).toEqual(routePrepared.messages(retrieved));
+    expect(harnessPrepared.retrieval).toEqual(routePrepared.retrieval);
+    expect(harnessPrepared.allowedSessionIds).toEqual(routePrepared.allowedSessionIds);
+    expect(harnessPrepared.fallbackDataUsed).toEqual(routePrepared.fallbackDataUsed);
   });
 });
