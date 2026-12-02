@@ -1666,7 +1666,6 @@ describe('the eval harness builds the day-plan prompt this route builds', () => 
     hasManualSessionData,
     selectSimilarSessions,
     trackNameKey,
-    excerptForPrompt: (text: string) => text,
   };
 
   it('matches the route on the prompt, the retrieval query, the accepted ids and the fallback', async () => {

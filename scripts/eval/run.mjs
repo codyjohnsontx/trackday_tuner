@@ -2402,7 +2402,6 @@ export async function main(argv) {
     dayPlanNoHistoryTrend: contextModule.dayPlanNoHistoryTrend,
     hasManualSessionData: contextModule.hasManualSessionData,
     selectSimilarSessions: contextModule.selectSimilarSessions,
-    summarizeContext,
   };
   try {
     for (const [indexInCase, testCase] of golden.cases.entries()) {
@@ -2524,7 +2523,6 @@ export async function main(argv) {
         dayPlanResults.push({
           ...row,
           stage: outcome.stage,
-          model: outcome.model ?? null,
           wasPending: testCase.recording === 'pending',
           scored: scoreDayPlanResponse({
             response: outcome.response,

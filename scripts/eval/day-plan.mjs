@@ -294,8 +294,6 @@ export async function runDayPlanCase(testCase, deps) {
     prepareDayPlanPrompt,
     generateAdvice,
     readStoredSessions,
-    excerptForPrompt,
-    summarizeContext,
   } = deps;
 
   const fixture = buildDayPlanFixture(testCase);
@@ -317,7 +315,6 @@ export async function runDayPlanCase(testCase, deps) {
         dataUsed: fallbackDataUsed,
       }),
       retrievedSources: null,
-      contextDepth: null,
       fallbackDataUsed,
       validSessionIds: [],
     };
@@ -357,7 +354,6 @@ export async function runDayPlanCase(testCase, deps) {
         dataUsed: fallbackDataUsed,
       }),
       retrievedSources: null,
-      contextDepth: null,
       fallbackDataUsed,
       validSessionIds: [],
     };
@@ -368,10 +364,6 @@ export async function runDayPlanCase(testCase, deps) {
     stage: 'model',
     response: result.advice,
     retrievedSources: result.retrieved.map(({ chunk }) => chunk.source),
-    contextDepth: summarizeContext ? summarizeContext(result.retrieved, excerptForPrompt) : null,
-    usage: result.usage,
-    latencyMs: result.latencyMs,
-    model: result.model,
     fallbackDataUsed: prepared.fallbackDataUsed,
     validSessionIds: prepared.allowedSessionIds,
   };

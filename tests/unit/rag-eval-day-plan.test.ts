@@ -393,7 +393,6 @@ const realDeps = {
   hasManualSessionData,
   selectSimilarSessions,
   trackNameKey,
-  excerptForPrompt: (text: string) => text,
 };
 
 describe('day-plan cases that never reach the model', () => {
