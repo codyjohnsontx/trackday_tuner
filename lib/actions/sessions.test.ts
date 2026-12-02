@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
@@ -1047,7 +1047,7 @@ describe('sessions actions', () => {
       readError?: QueryError | null;
       deleted?: { id: string }[];
       deleteError?: QueryError | null;
-      remove?: ReturnType<typeof vi.fn>;
+      remove?: Mock<(paths: string[]) => Promise<unknown>>;
     }) {
       const events: string[] = [];
       const readQuery = createQuery({ single: { data: row, error: readError } });
