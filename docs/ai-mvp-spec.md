@@ -160,7 +160,9 @@ pass, unless refusing is that case's expected answer.
 The run's own self-check establishes one narrow thing, and that is the whole
 extent of it: the scorer rejects the three known-bad responses in
 `tests/fixtures/rag-eval/adversarial-responses.json`, and the run exits non-zero
-if any of them passes. It proves the scorer can report a failure. It says
+if any of them passes. It proves the scorer can report a failure. (The day-plan
+suite has the same kind of self-check over its own rubric, described in the
+skill named below.) It says
 nothing about what the pipeline did on any golden case. A `should_refuse` case
 the pipeline answers instead of refusing never reaches the self-check: it scores
 as an ordinary rubric failure, one of the failing rows behind the committed
