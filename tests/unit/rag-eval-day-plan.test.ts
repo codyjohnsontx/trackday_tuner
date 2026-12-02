@@ -404,34 +404,41 @@ describe('day-plan cases that never reach the model', () => {
 
 describe('a day-plan case waiting on a recording', () => {
   it('is pending offline when it missed the tape', () => {
-    expect(describeDayPlanRecording({ pending: true, missed: true, live: false })).toEqual({
+    expect(describeDayPlanRecording({ pending: true, missed: true, threw: false, live: false })).toEqual({
       status: 'pending',
       problem: null,
     });
   });
 
   it('is a failure offline once the tape holds it and the marker is still there', () => {
-    const verdict = describeDayPlanRecording({ pending: true, missed: false, live: false });
+    const verdict = describeDayPlanRecording({ pending: true, missed: false, threw: false, live: false });
     expect(verdict.status).toBe('scored');
     expect(verdict.problem).toMatch(/remove "recording": "pending"/);
   });
 
+  it('reports only its error when it threw before reaching the tape', () => {
+    expect(describeDayPlanRecording({ pending: true, missed: false, threw: true, live: false })).toEqual({
+      status: 'scored',
+      problem: null,
+    });
+  });
+
   it('is only a notice on the live run that recorded it', () => {
-    expect(describeDayPlanRecording({ pending: true, missed: false, live: true })).toEqual({
+    expect(describeDayPlanRecording({ pending: true, missed: false, threw: false, live: true })).toEqual({
       status: 'scored',
       problem: null,
     });
   });
 
   it('is a tape miss like any other once it is no longer marked pending', () => {
-    expect(describeDayPlanRecording({ pending: false, missed: true, live: false })).toEqual({
+    expect(describeDayPlanRecording({ pending: false, missed: true, threw: false, live: false })).toEqual({
       status: 'missed',
       problem: null,
     });
   });
 
   it('is scored when it is recorded and unmarked', () => {
-    expect(describeDayPlanRecording({ pending: false, missed: false, live: false })).toEqual({
+    expect(describeDayPlanRecording({ pending: false, missed: false, threw: false, live: false })).toEqual({
       status: 'scored',
       problem: null,
     });

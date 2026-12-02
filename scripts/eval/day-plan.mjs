@@ -397,15 +397,19 @@ export async function runDayPlanCase(testCase, deps) {
  * one that just recorded the case, and the instruction to remove the marker is
  * printed for the commit that follows it.
  *
- * @param {{ pending: boolean, missed: boolean, live: boolean }} state
+ * A pending case that THREW without missing the tape has not shown that the
+ * tape answers it - it stopped before asking - so it raises no marker problem
+ * and its error is the whole report.
+ *
+ * @param {{ pending: boolean, missed: boolean, threw: boolean, live: boolean }} state
  * @returns {{ status: 'pending' | 'missed' | 'scored', problem: string | null }}
  */
-export function describeDayPlanRecording({ pending, missed, live }) {
+export function describeDayPlanRecording({ pending, missed, threw, live }) {
   if (pending && missed) return { status: 'pending', problem: null };
   if (pending) {
     return {
       status: 'scored',
-      problem: live
+      problem: live || threw
         ? null
         : 'the tape answers every request this case makes, so it is no longer waiting on a recording: ' +
           'remove "recording": "pending" from it in tests/fixtures/rag-eval/day-plan-cases.json',

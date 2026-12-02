@@ -2508,6 +2508,7 @@ export async function main(argv) {
       const recording = describeDayPlanRecording({
         pending: testCase.recording === 'pending',
         missed: misses.length > 0,
+        threw: error != null,
         live,
       });
       const row = { id: testCase.id, status: recording.status, problem: recording.problem, misses, error };

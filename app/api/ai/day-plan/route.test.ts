@@ -41,6 +41,7 @@ import { UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
 import type { PreparedAdvicePrompt } from '@/lib/rag/prompt';
 import type { AdviceResponse } from '@/lib/rag/schema';
 import { createTrackNameQuery } from '@/tests/unit/helpers/track-name-query';
+import { buildRefusalAdvice, classifyDayPlanRequest } from '@/lib/rag/domain-guard';
 import { prepareDayPlanPrompt } from '@/lib/rag/prompt';
 import {
   buildDayTrend,
@@ -55,7 +56,7 @@ import { readStoredSessions } from '@/lib/stored-session';
 // carries a directive on its module-specifier line, as in
 // tests/unit/rag-eval-harness.test.ts.
 // @ts-expect-error - see above.
-import { buildDayPlanContext } from '@/scripts/eval/day-plan.mjs';
+import { buildDayPlanContext, runDayPlanCase } from '@/scripts/eval/day-plan.mjs';
 
 const USER_ID = '11111111-1111-1111-1111-111111111111';
 // A genuine v4 UUID, five groups: 8-4-4-4-12. The route's own hand-rolled
@@ -160,6 +161,7 @@ function createServerClient({
   olderSessions = [],
   trackRows = [],
   copiedSessionIds = [],
+  withoutSessions = false,
 }: {
   vehicleFound?: boolean;
   vehicleNickname?: string;
@@ -179,6 +181,7 @@ function createServerClient({
   olderSessions?: Array<Partial<Omit<typeof RECENT_SESSION, 'track_id'>> & { id: string; track_id?: string | null }>;
   trackRows?: { id: string; name: string }[];
   copiedSessionIds?: string[];
+  withoutSessions?: boolean;
 } = {}) {
   const vehiclesQuery = {
     eq: vi.fn(() => vehiclesQuery),
@@ -195,7 +198,7 @@ function createServerClient({
     not: vi.fn(async () => ({ data: copiedSessionIds.map((id) => ({ id })), error: null })),
     order: vi.fn(() => sessionsQuery),
     limit: vi.fn(async () => ({
-      data: [
+      data: withoutSessions ? [] : [
         {
           ...RECENT_SESSION,
           track_id: sessionTrackId,
@@ -1747,6 +1750,55 @@ describe('the eval harness builds the day-plan prompt this route builds', () => 
     expect(routePrepared.screenedContext.similarSessions.length).toBeGreaterThan(0);
 
     expect(harnessPrepared.messages(retrieved)).toEqual(routePrepared.messages(retrieved));
+    expect(harnessPrepared.retrieval).toEqual(routePrepared.retrieval);
+    expect(harnessPrepared.allowedSessionIds).toEqual(routePrepared.allowedSessionIds);
+    expect(harnessPrepared.fallbackDataUsed).toEqual(routePrepared.fallbackDataUsed);
+  });
+
+  it('matches the route on a first day with no history and no planned conditions', async () => {
+    createClient.mockResolvedValue(createServerClient({ withoutSessions: true }));
+    const request = { vehicle_id: VEHICLE_ID, target_date: '2026-09-05', track_name: '  ', weather_condition: '' };
+    await post(request);
+    const routePrepared = preparedDayPlan();
+
+    const harnessGenerateAdvice = vi.fn(async () => {
+      throw new Error('stop at the model call');
+    });
+    await expect(
+      runDayPlanCase(
+        {
+          index: 0,
+          input: {
+            vehicle: { nickname: VEHICLE_ROW.nickname, type: VEHICLE_ROW.type },
+            request: { target_date: request.target_date, track_name: request.track_name, weather_condition: '' },
+            recent_sessions: [],
+            feedback: [],
+            memory: null,
+          },
+        },
+        {
+          classifyDayPlanRequest,
+          buildRefusalAdvice,
+          prepareDayPlanPrompt,
+          readStoredSessions,
+          buildDayTrend,
+          dayPlanNoHistoryTrend,
+          hasManualSessionData,
+          selectSimilarSessions,
+          trackNameKey,
+          excerptForPrompt: (text: string) => text,
+          generateAdvice: harnessGenerateAdvice,
+        },
+      ),
+    ).rejects.toThrow('stop at the model call');
+    expect(harnessGenerateAdvice).toHaveBeenCalledTimes(1);
+    const harnessPrepared = (harnessGenerateAdvice.mock.calls as unknown as [PreparedAdvicePrompt][])[0][0];
+
+    // Sanity on the fixture: both sides really are on the no-history branch.
+    expect(routePrepared.allowedSessionIds).toEqual([]);
+    expect(routePrepared.screenedContext.similarSessions).toEqual([]);
+
+    expect(harnessPrepared.messages([])).toEqual(routePrepared.messages([]));
     expect(harnessPrepared.retrieval).toEqual(routePrepared.retrieval);
     expect(harnessPrepared.allowedSessionIds).toEqual(routePrepared.allowedSessionIds);
     expect(harnessPrepared.fallbackDataUsed).toEqual(routePrepared.fallbackDataUsed);
