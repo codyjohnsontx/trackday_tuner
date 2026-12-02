@@ -8,8 +8,10 @@ import { nonLocalSupabaseUrlReason } from './tests/db/helpers/local-stack';
  * `supabase/migrations/`.
  *
  * Nothing here opens a browser or needs a dev server - each spec signs a rider
- * in with the anon key and calls the database, or the server code that writes
- * to it, as that rider. So there is one project and no `webServer`.
+ * in with the anon key and calls the database, or the server code that reads
+ * and writes it, as that rider (a server action through the rider's auth
+ * cookies, `tests/db/helpers/next-request.ts`). So there is one project and no
+ * `webServer`.
  *
  * A suite that skips reports green, which is the one outcome a gate must never
  * reach by accident: without a stack to talk to, this config refuses to run

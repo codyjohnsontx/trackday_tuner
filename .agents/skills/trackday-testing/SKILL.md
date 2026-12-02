@@ -32,7 +32,11 @@ starts a local stack from `supabase/migrations/` and runs it on every pull
 request. Behaviour that lives in the database - a write's atomicity, a policy, a
 cap, which row a lookup lands on - is proven there rather than with a queued fake
 of the client, which has to script every query in order and breaks on changes a
-rider cannot see. `playwright.db.config.ts` refuses to run without a stack, since
-a suite that skips reports green, and refuses any Supabase URL that is not
-loopback, since the specs create and delete riders with the service role.
+rider cannot see. A spec can call a server action or a `server-only` module
+unchanged: import `tests/db/helpers/next-request.ts` first and run the call in
+`asRequest(await signInCookies(rider), ...)`, which hands `next/headers` the
+cookies a signed-in browser sends (`tests/db/service-book-loaders.spec.ts`).
+`playwright.db.config.ts` refuses to run without a stack, since a suite that
+skips reports green, and refuses any Supabase URL that is not loopback, since
+the specs create and delete riders with the service role.
 
