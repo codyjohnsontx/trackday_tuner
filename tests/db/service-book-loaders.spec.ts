@@ -8,6 +8,7 @@ import { createTestAdminClient } from '@/tests/e2e/helpers/supabase';
 import { createThrowawayRider, deleteThrowawayRider, type ThrowawayRider } from '@/tests/e2e/helpers/throwaway-rider';
 import { runAsPostgres } from '@/tests/db/helpers/auth-database';
 import { createVehicle, signIn, type Client } from '@/tests/db/helpers/rider';
+import type { ServiceDueData } from '@/lib/service-book/reminders';
 import type { ActionResult } from '@/types';
 
 /**
@@ -20,11 +21,12 @@ import type { ActionResult } from '@/types';
  * - the shared view, `loadSharedBook`, with the service role, for the book a
  *   share link opens through `openShare`.
  *
- * The seed is one rider (the owner) with a big book and a sold bike, and a
- * second rider (the stranger) with a small book of their own. Each test proves
- * one of: paging (every row once, nothing dropped or doubled across the
- * Data API's 1,000-row pages), the joins through the parent entry (each child
- * on its own entry, removed entries handled as today), and who sees what.
+ * The seed is one rider (the owner) with a big book, a second unsold bike and
+ * a sold bike, and a second rider (the stranger) with a small book of their
+ * own. Each test proves one of: paging (every row once, nothing dropped or
+ * doubled across the Data API's 1,000-row pages), the joins through the parent
+ * entry (each child on its own entry, removed entries handled as today), and
+ * who sees what.
  *
  * These describe TODAY's behaviour, characterization style, before the three
  * loaders move behind one module. Where the copies disagree, the test is named
@@ -40,7 +42,7 @@ const PAGE_SIZE = 1000;
 
 /** The big book: comfortably past one page in every child table the loaders page through. */
 const BIG = { live: 1050, removed: 5, readings: 1010, sessions: 1010, weights: 1005, overrides: 1005 } as const;
-/** The sold bike's book and the stranger's: a few of everything, so a leak shows. */
+/** The owner's other books and the stranger's: a few of everything, so a leak shows. */
 const SMALL = { live: 3, removed: 1, readings: 2, sessions: 2, weights: 2, overrides: 1 } as const;
 type Shape = { readonly [K in keyof typeof BIG]: number };
 
@@ -281,6 +283,8 @@ test.describe('the three service book loaders over one big book, as owner, stran
   let big: SeededBook;
   /** The owner's sold bike: still theirs to read, no longer theirs to write (TT410). */
   let sold: SeededBook;
+  /** The owner's second unsold bike: the due view reads it in the same queries as the big book and must split them apart. */
+  let spare: SeededBook;
   /** The stranger's own bike. */
   let theirs: SeededBook;
   let bigToken: string;
@@ -334,10 +338,11 @@ test.describe('the three service book loaders over one big book, as owner, stran
 
     big = await startBook(ownerClient, owner, 'big', BIG);
     sold = await startBook(ownerClient, owner, 'sold', SMALL);
+    spare = await startBook(ownerClient, owner, 'spare', SMALL);
     theirs = await startBook(strangerClient, stranger, 'theirs', SMALL);
 
     // Written, then removed in a transaction of their own, as a rider's Remove is: that writes the `deleted` revision.
-    for (const book of [big, sold, theirs]) {
+    for (const book of [big, spare, sold, theirs]) {
       run(seedSql(book));
       run(`update public.service_entries set deleted_at = now() where id in (${expected(book).removedEntries.map((id) => `'${id}'`).join(', ')});`);
     }
@@ -455,39 +460,45 @@ test.describe('the three service book loaders over one big book, as owner, stran
   });
 
   test.describe('the due view, getServiceDueBooks', () => {
-    test('reads every row of each unsold bike’s book once, across pages, with each child on its own entry', async () => {
-      const want = expected(big);
-      const books = await asRequest(ownerJar, () => getServiceDueBooks([big.vehicle, sold.vehicle, theirs.vehicle]));
-      expect(Object.keys(books)).toEqual([big.vehicle]);
-      const data = books[big.vehicle];
-
-      expect(rowsOf<{ id: string }>([data.book])[0].id).toBe(big.book);
+    /** One book of the due view's answer is exactly that book's seeded rows: none dropped, doubled, or another book's. */
+    function expectDueBook(data: ServiceDueData, book: SeededBook) {
+      const want = expected(book);
+      expect(rowsOf<{ id: string }>([data.book])[0].id).toBe(book.book);
       expect(sorted(data.items.map((item) => item.id))).toEqual(sorted(want.items));
       // The due view reads an entry item's entry and item only, so it is compared by which service item it names.
-      const itemsByEntry = (entries: typeof data.entries) =>
-        [...entries].sort((a, b) => (a.id < b.id ? -1 : 1)).map((entry) => ({ id: entry.id, items: entry.items.map((item) => `${item.entry_id}/${item.item_id}`).sort() }));
-      const wantItemsByEntry = big.liveNumbers
+      const itemsByEntry = [...data.entries]
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .map((entry) => ({ id: entry.id, items: entry.items.map((item) => `${item.entry_id}/${item.item_id}`).sort() }));
+      const wantItemsByEntry = book.liveNumbers
         .map((n) => {
-          const id = entryId(big, n);
-          const items = [n % 2 === 1 ? big.items.oil : big.items.chain, ...(hasSecondItem(n) ? [null] : [])];
+          const id = entryId(book, n);
+          const items = [n % 2 === 1 ? book.items.oil : book.items.chain, ...(hasSecondItem(n) ? [null] : [])];
           return { id, items: items.map((item) => `${id}/${item}`).sort() };
         })
         .sort((a, b) => (a.id < b.id ? -1 : 1));
-      expect(itemsByEntry(data.entries)).toEqual(wantItemsByEntry);
+      expect(itemsByEntry).toEqual(wantItemsByEntry);
 
       // Every seeded rider reading plus the trigger's reading for each live entry that carries one.
       expectReadings(data.readings, want);
       expect(sorted(data.sessions.map((session) => session.id))).toEqual(sorted(want.sessions));
-      expect(lapRows(data.laps)).toEqual(seededLaps(big));
-      // A weight read carries no id: compared by session and weight.
+      expect(lapRows(data.laps)).toEqual(seededLaps(book));
+      // A weight read carries no id: compared by book, session and weight.
       expect(sorted(rowsOf<{ book_id: string; session_id: string; weight: number }>(data.weights).map((weight) => `${weight.book_id}/${weight.session_id}/${weight.weight}`))).toEqual(
-        sorted(range(1, BIG.weights).map((n) => `${big.book}/${seedId(big.prefix, 'session', n)}/${n % 2 === 0 ? 0.5 : 1}`)),
+        sorted(range(1, book.shape.weights).map((n) => `${book.book}/${seedId(book.prefix, 'session', n)}/${n % 2 === 0 ? 0.5 : 1}`)),
       );
       expect(sorted(data.overrides.map((override) => override.id))).toEqual(sorted(want.overrides));
+    }
+
+    test('reads every row of each unsold bike’s book once, across pages, with each child on its own entry', async () => {
+      const books = await asRequest(ownerJar, () => getServiceDueBooks([big.vehicle, spare.vehicle, sold.vehicle, theirs.vehicle]));
+      // Two of the owner's bikes come back, read in one set of queries and split by book: each must hold its own rows only.
+      expect(sorted(Object.keys(books))).toEqual(sorted([big.vehicle, spare.vehicle]));
+      expectDueBook(books[big.vehicle], big);
+      expectDueBook(books[spare.vehicle], spare);
     });
 
     test('shows the stranger only their own bike, and nobody anything', async () => {
-      const all = [big.vehicle, sold.vehicle, theirs.vehicle];
+      const all = [big.vehicle, spare.vehicle, sold.vehicle, theirs.vehicle];
       const books = await asRequest(strangerJar, () => getServiceDueBooks(all));
       expect(Object.keys(books)).toEqual([theirs.vehicle]);
       expect(sorted(books[theirs.vehicle].entries.map((entry) => entry.id))).toEqual(sorted(expected(theirs).liveEntries));
@@ -519,7 +530,7 @@ test.describe('the three service book loaders over one big book, as owner, stran
         for (const attachment of entry.attachments) expect(attachment).not.toHaveProperty('created_by');
       }
       expect(input.vehicle).not.toHaveProperty('user_id');
-      const foreign = new Set([...expected(sold).allEntries, ...expected(theirs).allEntries]);
+      const foreign = new Set([...expected(spare).allEntries, ...expected(sold).allEntries, ...expected(theirs).allEntries]);
       expect(input.entries.some((entry) => foreign.has(entry.id))).toBe(false);
     });
 
