@@ -7,8 +7,10 @@ import { sharedSentryOptions } from '@/lib/sentry-options';
 
 type SentryClient = Parameters<typeof Sentry.setCurrentClient>[0];
 
-// `sendDefaultPii: false` gates none of this on the event path - its deny list
-// is IP-revealing header names only. Without `beforeSend` an issue would carry
+// Neither SDK 11's `dataCollection` nor SDK 10's `sendDefaultPii: false` before
+// it gates all of this on its own: `requestDataIntegration` attaches the request
+// body whatever `httpBodies` says, and SDK 10's privacy deny list was
+// IP-revealing header names only. Without `beforeSend` an issue would carry
 // the rider's Supabase session cookie (access + refresh token), the monitoring
 // cron secret, the AI request body holding their free text, and the auth code
 // on `/auth/callback`. Four channels, found one at a time, each after the
@@ -59,10 +61,10 @@ describe('sharedSentryOptions.beforeSend', () => {
   // `app/auth/callback/route.ts` reads `?code=` and hands it to
   // `exchangeCodeForSession`, and it serves password recovery as well as OAuth
   // sign-in - so that code is an account-takeover credential, and it is still
-  // usable when an error interrupts the exchange. `sendDefaultPii: false` gates
-  // neither field: `query_string` resolves through `urlQueryParams !== false`,
-  // which is an object rather than `false`, and the SDK documents `url` as
-  // always included.
+  // usable when an error interrupts the exchange. `urlQueryParams: false` in
+  // `dataCollection` withholds both upstream now; the hook drops them again
+  // rather than trust an upstream default to hold across SDK versions, which
+  // is exactly what did not hold between SDK 10 and 11.
   it('drops the auth code from the query string and the URL', () => {
     const sent = beforeSend({
       type: undefined,
@@ -94,6 +96,72 @@ describe('sharedSentryOptions.beforeSend', () => {
     } satisfies ErrorEvent;
 
     expect(beforeSend(event)).toBe(event);
+  });
+});
+
+// SDK 11 replaced `sendDefaultPii` with `dataCollection` and resolves it from
+// an all-on table that any key left out falls back to - so the table in
+// lib/sentry-options.ts has to name every switch. This asks the real client for
+// the table it resolved and compares it exactly: a switch the SDK grows later
+// fails here, for somebody to decide, instead of quietly collecting.
+describe('sharedSentryOptions.dataCollection', () => {
+  const clientFor = (options: Record<string, unknown>) =>
+    new Sentry.NodeClient({
+      integrations: [],
+      stackParser: () => [],
+      transport: Sentry.makeNodeTransport,
+      ...options,
+    });
+
+  it('resolves every collection switch off', () => {
+    expect(clientFor(sharedSentryOptions).getDataCollectionOptions()).toEqual({
+      userInfo: false,
+      cookies: false,
+      httpHeaders: { request: false, response: false },
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      // Lines of this app's own source around a stack frame, not rider data.
+      frameContextLines: 5,
+    });
+  });
+
+  // `userInfo` is the switch `beforeSend` cannot stand in for: the integration
+  // writes the IP to `user`, not `request`. This drives the real integration.
+  const requestFromRiderIp = (): ErrorEvent => ({
+    type: undefined,
+    sdkProcessingMetadata: {
+      ipAddress: '203.0.113.7',
+      normalizedRequest: { url: 'https://trackdaytuner.app/api/ai/tuning-advice', method: 'POST' },
+    },
+  });
+
+  it('attaches no IP address to a server-side event', async () => {
+    const sent = await Sentry.requestDataIntegration().processEvent?.(
+      requestFromRiderIp(),
+      {},
+      clientFor(sharedSentryOptions),
+    );
+
+    expect(sent?.request?.url).toBe('https://trackdaytuner.app/api/ai/tuning-advice');
+    expect(sent?.user).toBeUndefined();
+  });
+
+  // The control: at the SDK default the very same request puts the rider's IP
+  // on the issue, which is what SDK 10's `sendDefaultPii: false` used to stop.
+  it('would attach the IP address at the SDK default', async () => {
+    const sent = await Sentry.requestDataIntegration().processEvent?.(
+      requestFromRiderIp(),
+      {},
+      clientFor({}),
+    );
+
+    expect(sent?.user?.ip_address).toBe('203.0.113.7');
   });
 });
 

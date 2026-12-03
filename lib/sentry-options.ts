@@ -24,8 +24,29 @@ import type { ErrorEvent } from '@sentry/nextjs';
  * looks exactly like working code.
  */
 type SentryInitOptions = Parameters<typeof SentryTypes.init>[0];
+type SentryDataCollection = NonNullable<SentryInitOptions['dataCollection']>;
 
 const SENTRY_DSN = process.env.NEXT_PUBLIC_SENTRY_DSN;
+
+/**
+ * Every data collection switch the SDK has, off. The reasoning is on
+ * `dataCollection` in `sharedSentryOptions` below; this is a separate constant
+ * so `satisfies` checks the switch NAMES against the SDK's own list and the
+ * test can compare the resolved table against the SDK's.
+ */
+const collectNothing = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: false,
+  httpBodies: [],
+  urlQueryParams: false,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+} satisfies SentryDataCollection;
 
 export const sentryEnabled = Boolean(SENTRY_DSN);
 
@@ -40,14 +61,32 @@ export const sharedSentryOptions = {
   // Session Replay is never added as an integration, so nothing records what a
   // rider types.
   //
-  // `sendDefaultPii: false` does much less than its name suggests, and reading
-  // it as "no rider data is sent" is the mistake to avoid. On the EVENT path it
-  // gates neither cookies, nor headers, nor the request body: it resolves to
-  // `{ deny: PII_HEADER_SNIPPETS }`, and that list is
-  // `['forwarded', '-ip', 'remote-', 'via', '-user']` - IP-revealing headers
-  // only. The list that does contain `cookie`, `auth` and `token` is applied to
-  // SPANS, and this configuration emits none.
-  sendDefaultPii: false,
+  // `dataCollection` is SDK 11's replacement for `sendDefaultPii`, and its
+  // defaults are the opposite of what that name promised: with the key absent,
+  // every switch in `collectNothing` resolves to "collect" - the rider's IP on
+  // every event (`userInfo`, which also sets the browser SDK's `infer_ip` to
+  // `auto`), cookies, request and response headers, request and response
+  // bodies, query strings, the prompt text sent to and returned by OpenAI, and
+  // database query parameters. `resolveDataCollectionOptions` starts from that
+  // all-on table and overlays only the keys named, so a key left out is a key
+  // turned on. That is why every switch is listed and off, and why
+  // `lib/sentry-options.test.ts` compares the table the SDK resolves against
+  // this one exactly: a switch the SDK grows later shows up there as a failing
+  // test, for somebody to decide, instead of as a new field quietly collected.
+  //
+  // `userInfo: false` is the one that keeps SDK 10's behaviour: it is what kept
+  // the IP off an issue, and it is the one thing here `beforeSend` below does
+  // not reach, because the IP is written to `user`, not `request`.
+  // `stackFrameVariables` is off even though the local variables integration is
+  // opt-in (`includeLocalVariables`, never set): a catch block on the AI routes
+  // holds the rider's free text in its locals, and a default can flip.
+  //
+  // What this does NOT do is gate the request body on the event path:
+  // `requestDataIntegration` attaches `request.data` whatever `httpBodies`
+  // says (its own `include.data` defaults to true). `beforeSend` below is the
+  // enforcement for that and for everything else under `request`; this table
+  // is the layer above it, not a replacement for it.
+  dataCollection: collectNothing,
 
   // Breadcrumbs are off entirely, and that is the second half of the boundary
   // rather than a tidiness setting. The SDK collects them on a channel
@@ -106,10 +145,12 @@ export const sharedSentryOptions = {
   //   route: `app/auth/callback/route.ts` reads `?code=` and hands it to
   //   `exchangeCodeForSession`, and that route serves password recovery as well
   //   as OAuth sign-in, so an error there would ship a still-usable
-  //   account-takeover code. `sendDefaultPii: false` does not gate either -
-  //   `query_string` resolves to `dataCollection.urlQueryParams !== false`,
-  //   which is an object rather than `false` and so is true, and `url` is
-  //   documented in the SDK as always included.
+  //   account-takeover code. `urlQueryParams: false` above now withholds both
+  //   upstream (measured: the integration drops `query_string` and strips the
+  //   search part of `url`), and this hook drops them again, because a hook
+  //   that strips credentials is not allowed to depend on an upstream default
+  //   holding across SDK versions - the one that held them off under SDK 10
+  //   was removed in SDK 11.
   //
   // Headers go wholesale rather than by blanking `cookie`, `set-cookie` and
   // `authorization` by name, because a deny list of sensitive header names is
@@ -120,14 +161,9 @@ export const sharedSentryOptions = {
   // route that failed and nothing that authenticates anybody.
   //
   // The pattern behind all four is the one to carry forward: this SDK collects
-  // by DEFAULT and `sendDefaultPii: false` gates almost none of it. Assume a new
-  // field is included until you have read the code that excludes it.
-  //
-  // Do NOT swap this for the `dataCollection` option: `resolveDataCollectionOptions`
-  // switches its base to the all-PII-on `DEFAULTS` as soon as that key is
-  // present, so a partial object silently turns `userInfo` back on and starts
-  // attaching the rider's IP. Keeping it here also covers server, edge and
-  // client from one place.
+  // by DEFAULT, and an option named for privacy gates less than its name says.
+  // Assume a new field is included until you have read the code that excludes
+  // it. Keeping the hook here covers server, edge and client from one place.
   beforeSend(event: ErrorEvent): ErrorEvent {
     if (event.request) {
       delete event.request.headers;

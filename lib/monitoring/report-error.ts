@@ -5,8 +5,8 @@ import * as Sentry from '@sentry/nextjs';
  *
  * This is an ALLOW list, and that direction is the whole point: a deny list of
  * sensitive-looking names is exactly the pattern that failed inside the Sentry
- * SDK itself, where `sendDefaultPii: false` denies IP-revealing header names and
- * leaves `cookie` through (see `lib/sentry-options.ts`). A deny list is wrong by
+ * SDK itself, where SDK 10's `sendDefaultPii: false` denied IP-revealing header
+ * names and let `cookie` through (see `lib/sentry-options.ts`). A deny list is wrong by
  * default whenever someone adds a key; this fails closed instead, and a new
  * context key is simply absent from Sentry until somebody decides to add it here.
  *

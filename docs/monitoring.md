@@ -533,27 +533,58 @@ caught on the way to that 500. `reportError` in
 to any new catch block that swallows a failure. It logs first - `console.error`
 is the only channel that works with no DSN, and it is what a log drain indexes.
 
-Two deliberate settings:
+Three deliberate settings:
 
 - **No tracing.** `__SENTRY_TRACING__: false` in `compiler.define` in
   `next.config.ts` strips the browser-tracing integration from the bundle, and
   `__SENTRY_DEBUG__: false` beside it the SDK's debug logging. Sentry's
-  `bundleSizeOptimizations` sets the same flags through its webpack plugin
-  only, so on Next 16's Turbopack build it did nothing and the flags moved to
-  `compiler.define`. They are booleans because Next JSON-stringifies every
+  `bundleSizeOptimizations` writes the same five defines - since SDK 11 on
+  Turbopack as well, through `compiler.define`; on SDK 10 it reached webpack
+  only, which is why the flags moved into `compiler.define` for Next 16's
+  Turbopack build, and they stay spelled out there so the file says what is
+  compiled out. They are booleans because Next JSON-stringifies every
   define value, so a string `'false'` reaches the bundle as a truthy literal.
   Measured on 2026-10-22 (Next 16.4.2, `@sentry/nextjs` 10.73.0, Turbopack),
   the five flags take the shared client JS from 769.4 to 703.3 kB raw and from
-  240.1 to 218.5 kB gzip. The performance question tracing would
+  240.1 to 218.5 kB gzip. Measured again on 2026-12-03 for the SDK 11 upgrade
+  (Next 16.4.6, Turbopack, the `rootMainFiles` of `.next/build-manifest.json`,
+  which is the JS every page loads), `@sentry/nextjs` 10.78.0 came to
+  531.8 kB raw and 161.7 kB gzip and 11.23.0 to 605.9 kB raw
+  and 186.3 kB gzip. The flags are applied in both (the identifier is gone
+  from the output); the growth is Turbopack keeping SDK 11's browser-tracing
+  and web-vitals modules (`@sentry/browser/tracing`, `@sentry/browser-utils`'s
+  `web-vitals` and `performance`, the `web-vitals` package) that it dropped on
+  SDK 10, as `next experimental-analyze` shows module by module. It is a
+  bundler effect, not SDK growth: the same entry bundled by esbuild grows 89 to
+  96 kB, and `next build --webpack` on a minimal app grows 533.5 to 539.6 kB
+  raw where Turbopack grows 527.6 to 602.0 kB. Nothing on this side moves it -
+  `bundleSizeOptimizations`, named imports, dropping the
+  `onRouterTransitionStart` export and Turbopack's
+  `turbopackRemoveUnusedExports` were each measured at the same size. The
+  performance question tracing would
   answer - how slow is the AI path - is already answered from `ai_requests` by
   `/api/monitoring/ai-health`.
+- **No build-time instrumentation.** SDK 11 rewrites the server-side modules of
+  the packages it instruments as part of the build (`buildTimeInstrumentation`,
+  its "orchestrion" Turbopack loader), and `openai` is on that list: the chat,
+  responses and embeddings modules the AI routes call would ship rewritten to
+  emit spans. Spans are compiled out and never sampled here, so
+  `next.config.ts` turns it off and the `openai` that ships is the one npm
+  installed - which is also what SDK 10 did on Turbopack, where it applied no
+  build-time instrumentation at all.
 - **No session replay, no breadcrumbs, and no headers, cookies or request bodies
   on an issue.**
   Replay records what a rider types, and the session form carries the free text
   the prompt pipeline already treats as untrusted (`lib/rag/prompt.ts`).
-  `sendDefaultPii: false` is set, but do not read it as more than it is: on the
-  event path it gates **none** of cookies, headers or the body - its deny list
-  is IP-revealing header names only. Left alone, an issue would carry the
+  `dataCollection` in `lib/sentry-options.ts` lists every collection switch
+  the SDK has and turns each off, and `lib/sentry-options.test.ts` compares that
+  against the table the SDK actually resolves. It has to be the whole list: SDK
+  11 resolves the option from an all-on table, so a key left out is collected,
+  and its `userInfo` default alone would put the rider's IP on every issue (SDK
+  10's `sendDefaultPii: false`, which SDK 11 removed, kept the IP off and gated
+  almost nothing else). Do not read the table as the boundary either:
+  `requestDataIntegration` attaches the request body whatever `httpBodies`
+  says. Left alone, an issue would carry the
   rider's `sb-<ref>-auth-token` cookie, which holds their access **and** refresh
   token, and the `Authorization: Bearer` header carrying
   `MONITORING_CRON_SECRET`. It would also carry the query string and the full
@@ -576,7 +607,9 @@ Two deliberate settings:
   then the breadcrumbs, then the query string. This SDK **collects by default**,
   and the option named for privacy excludes almost none of it. So when you add a
   field or upgrade the SDK, assume it is included until you have read the code
-  that excludes it - and do not treat `sendDefaultPii: false` as the boundary.
+  that excludes it - and do not treat `dataCollection` as the boundary. The SDK
+  10 to 11 upgrade is the worked example: the option that held the IP off was
+  removed, and its replacement's defaults collect more than before.
 
   **What that costs, stated plainly.** Both of those producers are server-side,
   but `lib/sentry-options.ts` is one options object shared by the server, edge

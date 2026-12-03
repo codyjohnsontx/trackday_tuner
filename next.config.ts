@@ -10,9 +10,11 @@ const nextConfig: NextConfig = {
   agentRules: false,
   // The Sentry SDK lands in the bundle every rider downloads, so the parts this
   // project does not use are compiled out. Sentry's own
-  // `bundleSizeOptimizations` sets these same flags, but only through its
-  // webpack plugin, and `next build` is Turbopack since Next 16, so they are
-  // defined here where both bundlers read them. Session Replay is never
+  // `bundleSizeOptimizations` writes these same five defines - since SDK 11 on
+  // Turbopack as well, through `compiler.define`; on SDK 10 it reached webpack
+  // only, and `next build` is Turbopack since Next 16. They stay spelled out
+  // here so this file says what is compiled out, and so the measurement in
+  // docs/monitoring.md names exactly what it measured. Session Replay is never
   // initialised (lib/sentry-options.ts explains why), and without the three
   // replay flags its shadow-DOM, iframe and worker support ships anyway.
   //
@@ -104,5 +106,14 @@ export default withSentryConfig(
     // Sentry's build plugin phones home about the build by default. There is no
     // Sentry project to correlate it with until a DSN is set, so it is off.
     telemetry: false,
+    // SDK 11 rewrites the server-side modules of the packages it instruments as
+    // part of the build (its "orchestrion" Turbopack loader), and `openai` is
+    // on that list: the chat, responses and embeddings modules this app's AI
+    // path calls would ship rewritten to emit spans. Spans are compiled out and
+    // never sampled here (`compiler.define` above), so the rewrite would buy
+    // nothing and put generated code on the one path riders pay for. Off keeps
+    // the shipped `openai` byte-identical to its published build, which is
+    // also what SDK 10 did on Turbopack.
+    buildTimeInstrumentation: false,
   },
 );
