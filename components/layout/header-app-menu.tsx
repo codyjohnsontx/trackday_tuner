@@ -115,14 +115,24 @@ export function HeaderAppMenu({ isDemoMode = false }: { isDemoMode?: boolean }) 
                 </Link>
               </li>
               <li>
-                <Link
-                  href={isDemoMode ? '/demo/exit' : '/logout'}
-                  prefetch={false}
-                  className={cn(linkRowClass, 'text-ink-dim hover:bg-surface-2 hover:text-ink')}
-                  onClick={() => setOpen(false)}
-                >
-                  {isDemoMode ? 'Exit Demo' : 'Log Out'}
-                </Link>
+                {isDemoMode ? (
+                  <a
+                    href="/demo/exit"
+                    className={cn(linkRowClass, 'text-ink-dim hover:bg-surface-2 hover:text-ink')}
+                    onClick={() => setOpen(false)}
+                  >
+                    Exit Demo
+                  </a>
+                ) : (
+                  <Link
+                    href="/logout"
+                    prefetch={false}
+                    className={cn(linkRowClass, 'text-ink-dim hover:bg-surface-2 hover:text-ink')}
+                    onClick={() => setOpen(false)}
+                  >
+                    Log Out
+                  </Link>
+                )}
               </li>
             </ul>
           </nav>
