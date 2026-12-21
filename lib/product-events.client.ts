@@ -9,6 +9,9 @@ export function trackProductEvent(
   details: { session_id?: string; vehicle_id?: string; properties?: ProductEventProperties } = {},
 ) {
   if (eventName === 'beta_signup_completed') return;
+  // The demo is not an account and `/api/events` answers it with a 403. Its
+  // cookie is httpOnly, so the root layout marks the page instead.
+  if (document.documentElement.dataset.demoMode) return;
   void fetch('/api/events', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
