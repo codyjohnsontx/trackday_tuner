@@ -38,7 +38,8 @@ export default async function RootLayout({
   const authenticated = demoMode || await isAuthenticated();
 
   return (
-    <html lang="en" className={displayFace.variable}>
+    // `data-demo-mode` is how `trackProductEvent` knows to send nothing.
+    <html lang="en" className={displayFace.variable} data-demo-mode={demoMode ? 'true' : undefined}>
       <body>
         <AppShell isAuthenticated={authenticated} isDemoMode={demoMode}>{children}</AppShell>
       </body>

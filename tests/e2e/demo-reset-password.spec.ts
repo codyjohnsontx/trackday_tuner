@@ -51,8 +51,8 @@ async function enterDemo(page: Page) {
  * Neither the URL nor the demo cookie can be polled for this. `page.url()` still
  * reads `/reset-password` for a moment after the click - which is also where the
  * fix lands - so a poll passes before the navigation begins. The cookie is worse:
- * the router fetches `/demo/exit` once before handing the browser the redirect,
- * so the cookie is already gone while the old page is still on screen. The
+ * the `/demo/exit` response drops it before the browser follows the redirect, so
+ * the cookie is already gone while the old page is still on screen. The
  * top-level navigation request to somewhere other than `/demo/exit` is the first
  * unambiguous signal, and reading its path rather than its URL keeps this
  * independent of which host `next dev` rebuilt the redirect with.

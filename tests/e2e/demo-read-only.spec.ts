@@ -66,6 +66,26 @@ test.describe('demo is read-only', () => {
     expect(await page.evaluate((key) => window.localStorage.getItem(key), draftKey)).toBe(riderDraft);
   });
 
+  test('a session page sends no product events', async ({ page, baseURL }) => {
+    const eventRequests: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/events') eventRequests.push(request.postData() ?? '');
+    });
+    await enterDemo(page, baseURL!);
+    await page.goto('/sessions/demo-session-4');
+
+    // The panel reports its prompt from an effect, so nothing is proven until
+    // that same panel has hydrated and answers a tap.
+    const outcome = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Session Outcome' }) });
+    const symptom = outcome.getByRole('button', { name: 'Chatter' });
+    await expect(async () => {
+      await symptom.click();
+      await expect(symptom).toHaveAttribute('aria-pressed', 'true', { timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
+
+    expect(eventRequests).toEqual([]);
+  });
+
   test('the service book is a tour: every screen reads, none saves', async ({ page, baseURL }) => {
     await enterDemo(page, baseURL!);
     await page.goto('/garage/demo-r6/book');

@@ -41,14 +41,13 @@ export default async function ResetPasswordPage() {
             `/login`, which forwards a signed-in rider to `/dashboard` - no
             password form, no way back to one.
 
-            `prefetch={false}` for the same reason the app menu sets it: this is a
-            route handler that drops the demo cookie, and a prefetch runs it
-            before the rider has clicked anything.
+            A plain `<a>` like every other demo exit: this is a route handler that
+            drops the demo cookie, a `<Link>` prefetch would run it before the
+            rider has clicked anything, and only a full page load clears the root
+            layout's `data-demo-mode`.
           */}
           <Button asChild fullWidth>
-            <Link href="/demo/exit?next=/reset-password" prefetch={false}>
-              Exit Demo
-            </Link>
+            <a href="/demo/exit?next=/reset-password">Exit Demo</a>
           </Button>
         </Card>
       </div>

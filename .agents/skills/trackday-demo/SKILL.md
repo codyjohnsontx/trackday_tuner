@@ -28,8 +28,10 @@ which has no route back to the form and no mention that a reset was underway.
 It is a route handler that changes state on GET, and Next prefetches `<Link>`
 targets - on hover in dev, on viewport entry in a production build - which runs
 the handler and drops the demo cookie before the rider has clicked anything.
-Links to it therefore carry `prefetch={false}` or use a plain `<a>`, as
-`components/demo/demo-banner.tsx` does. No spec guards that: locally the e2e
+Links to it are therefore a plain `<a>`, as in `components/demo/demo-banner.tsx`.
+`<Link prefetch={false}>` is not enough: a soft navigation keeps the root layout
+mounted, so its `data-demo-mode` would outlive the demo and `trackProductEvent`
+would drop a signed-in rider's events. No spec guards the prefetch: locally the e2e
 suite runs `next dev`, which does not prefetch on viewport, and no spec CI runs
 against its production build watches for it, so it was checked by building with
 and without the flag and watching the cookie survive or vanish on render.
