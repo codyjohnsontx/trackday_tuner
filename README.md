@@ -129,7 +129,7 @@ Screenshots are from the demo on the live app, at phone width.
   (`lib/monitoring/health.ts`).
 - A scheduled GitHub Actions workflow (`.github/workflows/monitoring.yml`)
   probes `/api/health` and `/api/monitoring/ai-health` (AI error rate and p95
-  latency over the last hour) every 15 minutes and runs the attachment cleanup.
+  latency over the last hour) on a schedule and runs the attachment cleanup.
   Handled errors are reported to Sentry through `reportError`
   (`lib/monitoring/report-error.ts`). See `docs/monitoring.md`.
 
@@ -159,7 +159,7 @@ flowchart LR
   app --> openai[OpenAI chat + embeddings]
   app --> stripe[Stripe]
   index[data/rag-index.json] --> app
-  gha[GitHub Actions monitoring] -->|every 15 min| app
+  gha[GitHub Actions monitoring] -->|scheduled| app
   app --> sentry[Sentry]
 ```
 
