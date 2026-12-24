@@ -7471,6 +7471,7 @@ declare
   ];
   v_table text;
   v_old_keys text[];
+  v_replaceable boolean;
   v_count bigint;
   v_mismatches text[] := '{}';
 begin
@@ -7504,16 +7505,15 @@ begin
          and k.conname = v_table || '_vehicle_owner_fkey'
     );
 
-    select array_agg(k.conname::text) into v_old_keys
+    select array_agg(k.conname::text), bool_and(k.confdeltype = 'c' and cardinality(k.conkey) = 1)
+      into v_old_keys, v_replaceable
       from pg_catalog.pg_constraint k
      where k.conrelid = format('public.%I', v_table)::regclass
        and k.confrelid = 'public.vehicles'::regclass
-       and k.contype = 'f'
-       and k.confdeltype = 'c'
-       and cardinality(k.conkey) = 1;
-    if v_old_keys is null or cardinality(v_old_keys) <> 1 then
-      raise exception 'public.% should have exactly one cascading foreign key to vehicles, found %. Nothing was changed.',
-        v_table, coalesce(cardinality(v_old_keys), 0);
+       and k.contype = 'f';
+    if v_old_keys is null or cardinality(v_old_keys) <> 1 or not v_replaceable then
+      raise exception 'public.% should have one foreign key to vehicles, single-column and cascading. Found: %. Nothing was changed.',
+        v_table, coalesce(array_to_string(v_old_keys, ', '), 'none');
     end if;
 
     execute format('alter table public.%I drop constraint %I', v_table, v_old_keys[1]);

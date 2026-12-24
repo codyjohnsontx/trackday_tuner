@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createTestAdminClient } from '@/tests/e2e/helpers/supabase';
 import { createThrowawayRider, deleteThrowawayRider, type ThrowawayRider } from '@/tests/e2e/helpers/throwaway-rider';
@@ -9,7 +12,9 @@ import { createVehicle, signIn, type Client } from '@/tests/db/helpers/rider';
  *
  * The foreign key holds that, so it is checked for a signed-in rider and for
  * the service role, which no policy covers. The catalog check is what catches a
- * later table that carries both columns and references the vehicle alone.
+ * later table that carries both columns and references the vehicle alone. The
+ * migration and the runbook's hosted blocks are run in one transaction that is
+ * always rolled back.
  *
  * Part of `npm run test:db`, which CI runs on every pull request against a
  * local stack built from supabase/migrations - see playwright.db.config.ts.
@@ -33,6 +38,51 @@ function sessionRow(userId: string, vehicleId: string) {
 function baselineRow(userId: string, vehicleId: string) {
   return { user_id: userId, vehicle_id: vehicleId, source_date: '2026-12-01', source_conditions: 'sunny' as const };
 }
+
+const OWNED_TABLES = [
+  'ai_recommendations', 'product_events', 'race_engineer_memory', 'session_changes',
+  'session_feedback', 'sessions', 'telemetry_summaries', 'vehicle_baselines',
+];
+
+const migration = readFileSync(
+  path.join(process.cwd(), 'supabase/migrations/20261224000700_child_records_share_vehicle_owner.sql'),
+  'utf8',
+);
+
+/** A block of the runbook, without its own begin and commit so it can join the test's transaction. */
+function runbookBlock(marker: string): string {
+  const runbook = readFileSync(path.join(process.cwd(), 'docs/beta-runbook.md'), 'utf8');
+  const start = runbook.indexOf(`${marker}\n`);
+  if (start === -1) throw new Error(`docs/beta-runbook.md has no block opening with ${marker}`);
+  const end = runbook.indexOf('\n```', start);
+  if (end === -1) throw new Error(`the block opening with ${marker} never closes`);
+  return runbook.slice(start, end).replace(/^(begin|commit);$/gm, '');
+}
+
+/** Runs the steps in one psql transaction that is always rolled back, and returns each step's output lines. */
+function runRolledBack(steps: Record<string, string>): Record<string, string[]> {
+  const script = Object.entries(steps).map(([name, sql]) => `\\echo step:${name}\n${sql}\n`).join('');
+  const result = runAsPostgres(`\\set QUIET on\n${script}rollback;\n`);
+  expect(result.ok, result.stderr).toBe(true);
+  const output: Record<string, string[]> = {};
+  let current: string[] = [];
+  for (const line of result.stdout.split('\n')) {
+    if (line.startsWith('step:')) output[line.slice('step:'.length)] = current = [];
+    else if (line) current.push(line);
+  }
+  return output;
+}
+
+/** Runs the migration where it is expected to stop, and prints the SQLSTATE and message it stopped with. */
+const REFUSED_MIGRATION = `
+savepoint before_migration;
+\\set ON_ERROR_STOP off
+${migration}
+\\echo :SQLSTATE
+\\echo :LAST_ERROR_MESSAGE
+\\set ON_ERROR_STOP on
+rollback to savepoint before_migration;
+`;
 
 test.describe('a record and its vehicle have the same owner', () => {
   let admin: Client;
@@ -128,5 +178,80 @@ test.describe('a record and its vehicle have the same owner', () => {
     `);
     expect(result.ok, result.stderr).toBe(true);
     expect(result.stdout).toBe('');
+  });
+
+  test('the migration and the runbook blocks hold every table to its vehicle\'s owner', async () => {
+    const one = await newRider('one');
+    const two = await newRider('two');
+    const [baseline, session] = [randomUUID(), randomUUID()];
+    const pair = `'${one.id}', '${two.vehicle}'`;
+    const precheck = runbookBlock('-- hosted-vehicle-owner-mismatches');
+    const keys = runbookBlock('-- hosted-vehicle-owner-keys');
+
+    const output = runRolledBack({
+      rollback: runbookBlock('-- hosted-vehicle-owner-rollback'),
+      rolledBackKeys: keys,
+      records: `
+        insert into public.vehicle_baselines (id, user_id, vehicle_id, source_date, source_conditions) values
+          (gen_random_uuid(), '${one.id}', '${one.vehicle}', '2026-12-01', 'sunny'),
+          ('${baseline}', ${pair}, '2026-12-01', 'sunny');`,
+      oneMismatch: precheck,
+      oneRefusal: REFUSED_MIGRATION,
+      moreRecords: `
+        insert into public.vehicle_baselines (user_id, vehicle_id, source_date, source_conditions)
+          values ('${two.id}', '${one.vehicle}', '2026-12-01', 'sunny');
+        insert into public.sessions (id, user_id, vehicle_id, date, conditions, tires, suspension)
+          values ('${session}', ${pair}, '2026-12-01', 'sunny', '{}', '{}');
+        insert into public.session_changes (user_id, vehicle_id, session_id, reference_kind, reference_label)
+          values (${pair}, '${session}', 'previous', 'Previous');
+        insert into public.session_feedback (user_id, vehicle_id, session_id, outcome) values (${pair}, '${session}', 'same');
+        insert into public.ai_recommendations (user_id, vehicle_id, request_id, summary) values (${pair}, 'request', 'Summary');
+        insert into public.race_engineer_memory (user_id, vehicle_id) values (${pair});
+        insert into public.telemetry_summaries (user_id, vehicle_id, session_id) values (${pair}, '${session}');
+        insert into public.product_events (user_id, vehicle_id, event_id, event_name)
+          values (${pair}, gen_random_uuid(), 'vehicle_created');`,
+      everyMismatch: precheck,
+      everyRefusal: REFUSED_MIGRATION,
+      cleared: OWNED_TABLES.map(
+        (table) => `delete from public.${table} c using public.vehicles v where v.id = c.vehicle_id and v.user_id <> c.user_id;`,
+      ).join('\n'),
+      extraKeyRefusal: `
+        savepoint before_extra_key;
+        alter table public.sessions add constraint sessions_extra_vehicle_fkey
+          foreign key (vehicle_id) references public.vehicles (id);
+        ${REFUSED_MIGRATION}
+        rollback to savepoint before_extra_key;`,
+      applied: migration,
+      appliedKeys: keys,
+      appliedAgain: migration,
+      appliedAgainKeys: keys,
+    });
+
+    const serviceBooksKey = 'service_books|service_books_vehicle_id_fkey|FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE';
+    const singleKeys = OWNED_TABLES.map(
+      (table) => `${table}|${table}_vehicle_id_fkey|FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE`,
+    );
+    const ownerKeys = OWNED_TABLES.map(
+      (table) => `${table}|${table}_vehicle_owner_fkey|FOREIGN KEY (vehicle_id, user_id) REFERENCES vehicles(id, user_id) ON DELETE CASCADE`,
+    );
+    expect(output.rolledBackKeys.sort()).toEqual([...singleKeys, serviceBooksKey].sort());
+
+    expect(output.oneMismatch).toEqual([`vehicle_baselines|${baseline}|${one.id}|${two.vehicle}|${two.id}`]);
+    expect(output.oneRefusal).toEqual([
+      FOREIGN_KEY_VIOLATION,
+      'records whose vehicle has a different owner: vehicle_baselines (1). Nothing was changed.',
+    ]);
+
+    expect(output.everyMismatch.map((row) => row.split('|')[0]).sort()).toEqual([...OWNED_TABLES, 'vehicle_baselines'].sort());
+    expect(output.everyRefusal[0]).toBe(FOREIGN_KEY_VIOLATION);
+    for (const table of OWNED_TABLES) {
+      expect(output.everyRefusal[1]).toContain(`${table} (${table === 'vehicle_baselines' ? 2 : 1})`);
+    }
+
+    expect(output.extraKeyRefusal[0]).toBe('P0001');
+    expect(output.extraKeyRefusal[1]).toContain('public.sessions should have one foreign key to vehicles');
+
+    expect(output.appliedKeys.sort()).toEqual([...ownerKeys, serviceBooksKey].sort());
+    expect(output.appliedAgainKeys.sort()).toEqual(output.appliedKeys);
   });
 });

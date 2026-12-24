@@ -36,6 +36,7 @@ export default defineConfig({
   testDir: './tests/db',
   timeout: 60_000,
   fullyParallel: false,
+  workers: 1,
   retries: 0,
   reporter: 'list',
   projects: [{ name: 'database' }],
