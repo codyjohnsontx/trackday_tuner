@@ -25,8 +25,9 @@ interface VehicleDeleteFormProps {
 }
 
 /**
- * Stands in for the delete form once the bike is gone but a photo is not. The
- * way back is a full page load, because the delete revalidated nothing.
+ * Stands in for the delete form once the bike is gone but Storage has not
+ * confirmed that every photo is. The way back is a full page load, because the
+ * delete revalidated nothing.
  */
 export function VehicleDeletedPhotosLeft() {
   return (
