@@ -74,14 +74,17 @@ test.describe("changing a bike's photo", () => {
   });
 
   test.afterEach(async () => {
-    if (rider) {
-      const left = await objectsInFolder(rider.id);
-      if (left.length > 0) {
-        await createTestAdminClient().storage.from(BUCKET).remove(left.map((name) => `${rider!.id}/${name}`));
+    try {
+      if (rider) {
+        const left = await objectsInFolder(rider.id);
+        if (left.length > 0) {
+          await createTestAdminClient().storage.from(BUCKET).remove(left.map((name) => `${rider!.id}/${name}`));
+        }
       }
+    } finally {
+      await deleteThrowawayRider(rider);
+      rider = null;
     }
-    await deleteThrowawayRider(rider);
-    rider = null;
   });
 
   test('replacing it leaves only the new photo in the bucket', async ({ page }) => {
