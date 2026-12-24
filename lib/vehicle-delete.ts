@@ -38,6 +38,11 @@ export const VEHICLE_DELETE_FAILED_AFTER_PHOTOS_MESSAGE =
 export const VEHICLE_DELETE_PHOTO_FAILED_MESSAGE =
   'This vehicle was not deleted - we could not remove its photo, and deleting the bike first would leave the photo online. The bike and its sessions are still here, though some session photos and service book attachments may already be gone. Try again in a moment.';
 
+export const VEHICLE_DELETED_PHOTOS_LEFT_TITLE = 'Vehicle deleted, but not every photo';
+
+export const VEHICLE_DELETED_PHOTOS_LEFT_MESSAGE =
+  'The bike and its sessions are gone, but one or more of their photos could not be removed from storage and may still be online.';
+
 export const VEHICLE_PHOTO_NOT_FOUND_MESSAGE =
   'This vehicle could not be found, so nothing was saved. It may have been deleted - check your garage.';
 

@@ -516,7 +516,8 @@ describe('vehicles actions', () => {
         expect.any(Error),
         expect.objectContaining({ bucket: 'session-photos', object: 'user-1/sess-0.jpg', vehicleId: 'veh-1' }),
       );
-      expect(revalidatePath).toHaveBeenCalledWith('/garage');
+      // Revalidating would re-render the edit page, which redirects without the bike.
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
   });
 
@@ -849,6 +850,7 @@ describe('vehicles actions', () => {
     );
 
     expect(await deleteVehicle('veh-1', 0)).toEqual({ ok: true, data: { sessionPhotoCleanupFailed: true } });
+    expect(revalidatePath).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledWith(
       'vehicle-photo-delete',
       expect.any(Error),

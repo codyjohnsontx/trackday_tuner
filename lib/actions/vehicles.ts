@@ -477,7 +477,9 @@ export async function getVehicleDeletionCounts(vehicleId: string): Promise<Actio
  * delete does not compare it, but returns the photo the row held, so one swapped
  * in after the read is removed after the delete. Nothing can bring the bike back
  * by then, so a failure of either removal after the delete comes back as
- * `sessionPhotoCleanupFailed`.
+ * `sessionPhotoCleanupFailed`, and the delete form tells the rider. Nothing is
+ * revalidated then: that would re-render the edit page, which redirects once the
+ * bike is gone, and take the message with it.
  */
 export async function deleteVehicle(
   id: string,
@@ -605,11 +607,13 @@ export async function deleteVehicle(
   const swappedPhotoSwept =
     deleted.photo_url === vehicle.photo_url || (await removeVehiclePhoto(deleted.photo_url));
 
+  if (!sessionPhotosSwept || !swappedPhotoSwept) return { ok: true, data: { sessionPhotoCleanupFailed: true } };
+
   // The cascade reaches every screen that lists sessions or picks a vehicle.
   revalidatePath('/garage');
   revalidatePath('/dashboard');
   revalidatePath('/sessions');
   revalidatePath('/sessions/new');
   revalidatePath('/tracks');
-  return { ok: true, data: { sessionPhotoCleanupFailed: !sessionPhotosSwept || !swappedPhotoSwept } };
+  return { ok: true, data: { sessionPhotoCleanupFailed: false } };
 }

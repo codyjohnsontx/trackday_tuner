@@ -2,10 +2,13 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { TrackLimitNotice } from '@/components/sessions/track-limit-notice';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { deleteVehicle } from '@/lib/actions/vehicles';
 import {
+  VEHICLE_DELETED_PHOTOS_LEFT_MESSAGE,
+  VEHICLE_DELETED_PHOTOS_LEFT_TITLE,
   describeVehicleDeletion,
   nicknameConfirmationMatches,
   type VehicleDeletionCounts,
@@ -22,6 +25,22 @@ interface VehicleDeleteFormProps {
 }
 
 /**
+ * Stands in for the delete form once the bike is gone but a photo is not. The
+ * way back is a full page load, because the delete revalidated nothing.
+ */
+export function VehicleDeletedPhotosLeft() {
+  return (
+    <div className="space-y-4" role="alert">
+      <TrackLimitNotice title={VEHICLE_DELETED_PHOTOS_LEFT_TITLE} message={VEHICLE_DELETED_PHOTOS_LEFT_MESSAGE} />
+      <Button asChild variant="secondary" fullWidth>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a href="/garage">Back to Garage</a>
+      </Button>
+    </div>
+  );
+}
+
+/**
  * The delete for a whole bike. It takes every session logged on it, so it is
  * the one destructive action here gated on typing rather than a hold: the rider
  * has to read the name - and the counts beside it - to get the button at all.
@@ -30,6 +49,7 @@ export function VehicleDeleteForm({ vehicleId, nickname, counts, sold = false, f
   const router = useRouter();
   const [typed, setTyped] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [photosLeft, setPhotosLeft] = useState(false);
   const [isPending, startTransition] = useTransition();
   const confirmed = nicknameConfirmationMatches(typed, nickname);
 
@@ -43,11 +63,17 @@ export function VehicleDeleteForm({ vehicleId, nickname, counts, sold = false, f
         setErrorMessage(result.error);
         return;
       }
+      if (result.data.sessionPhotoCleanupFailed) {
+        setPhotosLeft(true);
+        return;
+      }
 
       router.push('/garage');
       router.refresh();
     });
   }
+
+  if (photosLeft) return <VehicleDeletedPhotosLeft />;
 
   return (
     <div className="space-y-4">
