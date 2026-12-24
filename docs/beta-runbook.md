@@ -1088,7 +1088,8 @@ a delete succeeds the website removes that path once more for every session it
 deleted, which catches a phone upload that landed during the delete without
 changing `photo_url` - a replacement under the same URL, or a first photo on a
 session that had none. That second removal is best effort: a failure is
-reported and the delete stands. It cannot see an upload that finishes after it,
+reported and the delete stands, and after a bike delete the rider is also told
+a photo may still be online. It cannot see an upload that finishes after it,
 so the mobile app carries the other half: upload with upsert to that path, then
 set `photo_url`, and if that update affects zero rows - the session is gone -
 remove the object it just uploaded.
@@ -1245,8 +1246,8 @@ commit;
 
 `20260926002100` adds `public.delete_vehicle_if_sessions_unchanged(uuid, jsonb)`,
 which `deleteVehicle` calls instead of a plain delete. The website removes the
-photos of every session on the bike first, then calls it with the sessions it
-read; the function locks the bike and those sessions, and deletes only if they
+photos of every session on the bike, and the bike's own, first, then calls it
+with the sessions it read; the function locks the bike and those sessions, and deletes only if they
 are still exactly those - a session, or a photo under a new URL, synced from a
 phone in between raises `TT409`, the bike stays, and the rider is asked to
 reload. A photo uploaded to a session's existing path does not change its URL
