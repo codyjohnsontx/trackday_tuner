@@ -221,10 +221,16 @@ test.describe('a record and its vehicle have the same owner', () => {
           foreign key (vehicle_id) references public.vehicles (id);
         ${REFUSED_MIGRATION}
         rollback to savepoint before_extra_key;`,
+      sameNamedKey: `
+        alter table public.sessions rename constraint sessions_vehicle_id_fkey to sessions_vehicle_owner_fkey;`,
       applied: migration,
       appliedKeys: keys,
       appliedAgain: migration,
       appliedAgainKeys: keys,
+      extraKeyAfterRefusal: `
+        alter table public.sessions add constraint sessions_extra_vehicle_fkey
+          foreign key (vehicle_id) references public.vehicles (id);
+        ${REFUSED_MIGRATION}`,
     });
 
     const serviceBooksKey = 'service_books|service_books_vehicle_id_fkey|FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE';
@@ -248,8 +254,10 @@ test.describe('a record and its vehicle have the same owner', () => {
       expect(output.everyRefusal[1]).toContain(`${table} (${table === 'vehicle_baselines' ? 2 : 1})`);
     }
 
-    expect(output.extraKeyRefusal[0]).toBe('P0001');
-    expect(output.extraKeyRefusal[1]).toContain('public.sessions should have one foreign key to vehicles');
+    for (const refusal of [output.extraKeyRefusal, output.extraKeyAfterRefusal]) {
+      expect(refusal[0]).toBe('P0001');
+      expect(refusal[1]).toContain('public.sessions should have one foreign key to vehicles');
+    }
 
     expect(output.appliedKeys.sort()).toEqual([...ownerKeys, serviceBooksKey].sort());
     expect(output.appliedAgainKeys.sort()).toEqual(output.appliedKeys);

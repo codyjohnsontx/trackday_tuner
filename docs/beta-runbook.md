@@ -7472,6 +7472,7 @@ declare
   v_table text;
   v_old_keys text[];
   v_replaceable boolean;
+  v_in_place boolean;
   v_count bigint;
   v_mismatches text[] := '{}';
 begin
@@ -7499,18 +7500,15 @@ begin
   create unique index if not exists vehicles_id_user_id_key on public.vehicles (id, user_id);
 
   foreach v_table in array v_tables loop
-    continue when exists (
-      select 1 from pg_catalog.pg_constraint k
-       where k.conrelid = format('public.%I', v_table)::regclass
-         and k.conname = v_table || '_vehicle_owner_fkey'
-    );
-
-    select array_agg(k.conname::text), bool_and(k.confdeltype = 'c' and cardinality(k.conkey) = 1)
-      into v_old_keys, v_replaceable
+    select array_agg(k.conname::text),
+           bool_and(k.confdeltype = 'c' and cardinality(k.conkey) = 1),
+           bool_and(pg_get_constraintdef(k.oid) like 'FOREIGN KEY (vehicle_id, user_id) REFERENCES %vehicles(id, user_id) ON DELETE CASCADE')
+      into v_old_keys, v_replaceable, v_in_place
       from pg_catalog.pg_constraint k
      where k.conrelid = format('public.%I', v_table)::regclass
        and k.confrelid = 'public.vehicles'::regclass
        and k.contype = 'f';
+    continue when cardinality(v_old_keys) = 1 and v_in_place;
     if v_old_keys is null or cardinality(v_old_keys) <> 1 or not v_replaceable then
       raise exception 'public.% should have one foreign key to vehicles, single-column and cascading. Found: %. Nothing was changed.',
         v_table, coalesce(array_to_string(v_old_keys, ', '), 'none');

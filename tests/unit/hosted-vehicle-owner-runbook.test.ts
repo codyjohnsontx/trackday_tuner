@@ -19,7 +19,7 @@ function statements(sql: string): string[] {
   return sql
     .replace(/--[^\n]*/g, ' ')
     .split(';')
-    .map((statement) => statement.replace(/\s+/g, ' ').trim().toLowerCase())
+    .map((statement) => statement.replace(/\s+/g, ' ').trim())
     .filter((statement) => statement.length > 0);
 }
 
