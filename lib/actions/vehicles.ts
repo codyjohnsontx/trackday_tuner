@@ -21,11 +21,9 @@ import {
   VEHICLE_DELETE_SESSION_PHOTOS_FAILED_MESSAGE,
   VEHICLE_PHOTO_BUCKET,
   VEHICLE_PHOTO_CHANGED_MESSAGE,
-  VEHICLE_PHOTO_CLEAR_FAILED_AFTER_PHOTO_MESSAGE,
-  VEHICLE_PHOTO_CLEAR_FAILED_MESSAGE,
   VEHICLE_PHOTO_NOT_FOUND_MESSAGE,
-  VEHICLE_PHOTO_REPLACE_FAILED_MESSAGE,
-  VEHICLE_PHOTO_REPLACE_UNDO_FAILED_MESSAGE,
+  VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE,
+  VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE,
   VEHICLE_PHOTO_SAVE_FAILED_MESSAGE,
   type VehicleDeletionCounts,
 } from '@/lib/vehicle-delete';
@@ -186,20 +184,16 @@ export async function updateVehicle(
  * Save a bike's details with a new photo, or with none, leaving no old photo in
  * the public bucket behind a save that reported success.
  *
- * Clearing the photo follows the owner's rule for deletes (2026-09-26): the
- * photo goes first, and the row changes only once Storage has confirmed. If the
- * row then cannot be saved, trying again finishes it, since an object already
- * gone counts as removed.
+ * This follows the owner's rule for deletes (2026-09-26): the old photo goes
+ * first, and the row changes only once Storage has confirmed. If the row then
+ * cannot be saved, the bike shows a broken photo until the rider tries again,
+ * which finishes it, since an object already gone counts as removed.
  *
- * Replacing cannot use that order, because a failed save would leave the bike
- * pointing at a photo that is gone. The new photo is already uploaded, so the
- * row moves to it first, then the old photo is removed, and only then is it a
- * success. A removal that fails is tried once more, which also settles one that
- * worked but whose answer was lost. If that fails too, the row goes back to the
- * old photo, so the next try still knows what to remove.
+ * A replacement is already uploaded when this runs, so every failure takes the
+ * new photo back off the bucket unless the row names it.
  *
- * Each write matches on the photo it expects to replace, so two tabs changing
- * the photo at once cannot drop a photo neither of them removed.
+ * The write matches on the photo that was removed, so two tabs changing the
+ * photo at once cannot drop a photo neither of them removed.
  */
 async function changeVehiclePhoto(
   supabase: SupabaseServerClient,
@@ -210,12 +204,6 @@ async function changeVehiclePhoto(
 ): Promise<ActionResult<Vehicle>> {
   const readVehicle = () =>
     supabase.from('vehicles').select('*').eq('id', vehicleId).eq('user_id', userId).maybeSingle();
-  const writeVehicle = (values: UpdateVehicleInput, expectedPhoto: string | null) => {
-    const query = supabase.from('vehicles').update(values).eq('id', vehicleId).eq('user_id', userId);
-    return (expectedPhoto === null ? query.is('photo_url', null) : query.eq('photo_url', expectedPhoto))
-      .select()
-      .maybeSingle();
-  };
   const removePhoto = (photoUrl: string | null) =>
     removeOwnedPhotos(supabase, {
       bucket: VEHICLE_PHOTO_BUCKET,
@@ -232,8 +220,10 @@ async function changeVehiclePhoto(
       hint: error.hint,
       userId,
       vehicleId,
+      newPhoto: nextPhoto,
     });
-  // Best effort, and only once the row is known not to point at the new photo.
+  // Best effort, and only once the row is known not to point at the new photo:
+  // a save can land with its answer lost.
   const discardNewPhoto = async () => {
     const { data: row, error } = await readVehicle();
     if (error) reportUpdateError(error);
@@ -252,44 +242,39 @@ async function changeVehiclePhoto(
   }
   const oldPhoto = current.photo_url;
 
-  if (nextPhoto === null && !(await removePhoto(oldPhoto))) {
-    return { ok: false, error: VEHICLE_PHOTO_CLEAR_FAILED_MESSAGE };
+  const photoChanges = oldPhoto !== nextPhoto;
+
+  if (photoChanges && !(await removePhoto(oldPhoto))) {
+    await discardNewPhoto();
+    return { ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE };
   }
 
-  const { data, error } = await writeVehicle({ ...details, photo_url: nextPhoto }, oldPhoto);
-  let saved = data;
+  const update = supabase
+    .from('vehicles')
+    .update({ ...details, photo_url: nextPhoto })
+    .eq('id', vehicleId)
+    .eq('user_id', userId);
+  const { data, error } = await (oldPhoto === null ? update.is('photo_url', null) : update.eq('photo_url', oldPhoto))
+    .select()
+    .maybeSingle();
   if (error) {
     reportUpdateError(error);
-    // The save can have landed with its answer lost; the row says which.
-    const { data: row } = await readVehicle();
-    if (row && row.photo_url === nextPhoto && oldPhoto !== nextPhoto) saved = row;
-  }
-  if (!saved) {
-    if (nextPhoto !== null) await discardNewPhoto();
-    if (!error) return { ok: false, error: VEHICLE_PHOTO_CHANGED_MESSAGE };
+    await discardNewPhoto();
     return {
       ok: false,
       error:
-        nextPhoto === null && oldPhoto !== null
-          ? VEHICLE_PHOTO_CLEAR_FAILED_AFTER_PHOTO_MESSAGE
+        photoChanges && oldPhoto !== null
+          ? VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE
           : VEHICLE_PHOTO_SAVE_FAILED_MESSAGE,
     };
   }
-
-  const replaced = nextPhoto !== null && oldPhoto !== nextPhoto;
-  if (replaced && !(await removePhoto(oldPhoto)) && !(await removePhoto(oldPhoto))) {
-    const { data: restored, error: restoreError } = await writeVehicle({ photo_url: oldPhoto }, nextPhoto);
-    if (restoreError) reportUpdateError(restoreError);
+  if (!data) {
     await discardNewPhoto();
-    revalidatePath('/garage');
-    return {
-      ok: false,
-      error: restored ? VEHICLE_PHOTO_REPLACE_FAILED_MESSAGE : VEHICLE_PHOTO_REPLACE_UNDO_FAILED_MESSAGE,
-    };
+    return { ok: false, error: VEHICLE_PHOTO_CHANGED_MESSAGE };
   }
 
   revalidatePath('/garage');
-  return { ok: true, data: saved as Vehicle };
+  return { ok: true, data: data as Vehicle };
 }
 
 const SESSION_ID_PAGE_SIZE = 1000;
@@ -490,7 +475,9 @@ export async function getVehicleDeletionCounts(vehicleId: string): Promise<Actio
  *
  * The bike's own photo goes last of the three and by the same rule. The guarded
  * delete does not compare it, but returns the photo the row held, so one swapped
- * in after the read is removed after the delete, best effort.
+ * in after the read is removed after the delete. Nothing can bring the bike back
+ * by then, so a failure of either removal after the delete comes back as
+ * `sessionPhotoCleanupFailed`.
  */
 export async function deleteVehicle(
   id: string,
@@ -615,7 +602,8 @@ export async function deleteVehicle(
     context: { vehicleId: id },
   });
 
-  if (deleted.photo_url !== vehicle.photo_url) await removeVehiclePhoto(deleted.photo_url);
+  const swappedPhotoSwept =
+    deleted.photo_url === vehicle.photo_url || (await removeVehiclePhoto(deleted.photo_url));
 
   // The cascade reaches every screen that lists sessions or picks a vehicle.
   revalidatePath('/garage');
@@ -623,5 +611,5 @@ export async function deleteVehicle(
   revalidatePath('/sessions');
   revalidatePath('/sessions/new');
   revalidatePath('/tracks');
-  return { ok: true, data: { sessionPhotoCleanupFailed: !sessionPhotosSwept } };
+  return { ok: true, data: { sessionPhotoCleanupFailed: !sessionPhotosSwept || !swappedPhotoSwept } };
 }

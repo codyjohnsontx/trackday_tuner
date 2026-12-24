@@ -66,9 +66,8 @@ export const STORAGE_REMOVE_BATCH_LIMIT = 1000;
  * (owner's decision, 2026-09-26): the answer is `true` only when every batch came
  * back without an error, and a caller keeps the row on `false` so the rider can
  * try again with nothing orphaned. `removeKnownObjects` then sweeps the fixed
- * paths of session photos once the rows are gone. Replacing a bike's photo is the
- * one place the row moves first; `changeVehiclePhoto` in `lib/actions/vehicles.ts`
- * says why, and puts the row back on `false`.
+ * paths of session photos once the rows are gone. Replacing or clearing a bike's
+ * photo keeps the same order: the row is saved only after a `true`.
  *
  * `remove` deletes what RLS admits and reports what it deleted, so an object
  * already gone comes back missing from the result rather than as an error. That

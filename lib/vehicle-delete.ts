@@ -42,22 +42,16 @@ export const VEHICLE_PHOTO_NOT_FOUND_MESSAGE =
   'This vehicle could not be found, so nothing was saved. It may have been deleted - check your garage.';
 
 export const VEHICLE_PHOTO_SAVE_FAILED_MESSAGE =
-  'Your changes were not saved - something went wrong on our end. The bike still has the photo it had. Try again in a moment.';
+  'Your changes were not saved - something went wrong on our end. Try again in a moment.';
 
 export const VEHICLE_PHOTO_CHANGED_MESSAGE =
   "This bike's photo was changed somewhere else while you were saving, so your changes were not saved. Reload the page and try again.";
 
-export const VEHICLE_PHOTO_CLEAR_FAILED_MESSAGE =
-  'Your changes were not saved - we could not remove the photo, and clearing it from the bike first would leave it online. Try again in a moment.';
+export const VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE =
+  "Your changes were not saved - we could not remove the bike's current photo, and changing it first would leave that photo online. Try again in a moment.";
 
-export const VEHICLE_PHOTO_CLEAR_FAILED_AFTER_PHOTO_MESSAGE =
-  'Your changes were not saved - something went wrong on our end. The photo itself has already been removed, so it may show as broken until this is saved. Try again in a moment.';
-
-export const VEHICLE_PHOTO_REPLACE_FAILED_MESSAGE =
-  'Your new photo was not saved - we could not remove the old one, and replacing it would leave the old one online. The bike still has its old photo, and your other changes were saved. Try again in a moment.';
-
-export const VEHICLE_PHOTO_REPLACE_UNDO_FAILED_MESSAGE =
-  'We could not finish replacing this photo - the old one may still be online. Your other changes were saved. Reload the page to see which photo the bike has now, then try again.';
+export const VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE =
+  "Your changes were not saved - something went wrong on our end. The bike's old photo has already been removed, so it may show as broken until this is saved. Try again in a moment.";
 
 export const VEHICLE_PHOTO_BUCKET = 'vehicle-photos';
 
