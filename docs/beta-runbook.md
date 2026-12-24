@@ -7403,6 +7403,169 @@ alter table public.vehicles drop column if exists sold_at;
 commit;
 ```
 
+### Hold records to their vehicle's owner, by hand
+
+`20261224000700` makes the database hold a rider's record and the vehicle it
+names to the same owner. Eight tables carry both a `user_id` and a `vehicle_id`;
+each one's foreign key to `vehicles` becomes one on `(vehicle_id, user_id)`,
+backed by a unique index on `vehicles (id, user_id)`. Deleting a vehicle still
+cascades to its records. No row is changed or deleted. The app needs no matching
+release, so it can be applied before or after the merge. It briefly locks the
+nine tables, so pick a quiet moment.
+
+**1. Precheck (read-only).** Records whose vehicle has a different owner:
+
+```sql
+-- hosted-vehicle-owner-mismatches
+select r.record_table, r.record_id, r.record_owner, r.vehicle_id, v.user_id as vehicle_owner
+from (
+  select 'sessions' as record_table, id as record_id, user_id as record_owner, vehicle_id from public.sessions
+  union all
+  select 'vehicle_baselines', id, user_id, vehicle_id from public.vehicle_baselines
+  union all
+  select 'session_changes', id, user_id, vehicle_id from public.session_changes
+  union all
+  select 'session_feedback', id, user_id, vehicle_id from public.session_feedback
+  union all
+  select 'ai_recommendations', id, user_id, vehicle_id from public.ai_recommendations
+  union all
+  select 'race_engineer_memory', id, user_id, vehicle_id from public.race_engineer_memory
+  union all
+  select 'telemetry_summaries', id, user_id, vehicle_id from public.telemetry_summaries
+  union all
+  select 'product_events', id, user_id, vehicle_id from public.product_events
+) r
+join public.vehicles v on v.id = r.vehicle_id
+where v.user_id is distinct from r.record_owner
+order by r.record_table, r.record_id;
+```
+
+Expect no rows. The migration stops, changing nothing, while there are any. Do
+not delete or reassign them to get past it: each row is a rider's record, so
+decide what it should be first.
+
+Then the keys as they are now:
+
+```sql
+-- hosted-vehicle-owner-keys
+select k.conrelid::regclass as record_table, k.conname as key_name, pg_get_constraintdef(k.oid) as definition
+from pg_constraint k
+where k.contype = 'f' and k.confrelid = 'public.vehicles'::regclass
+order by k.conrelid::regclass::text;
+```
+
+Expect nine rows, each `FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON
+DELETE CASCADE`: the eight tables and `service_books`. The key names may differ.
+Any other delete rule, or two keys on one table, also stops the migration.
+
+**2. Apply.** Running it again does nothing.
+
+```sql
+-- hosted-vehicle-owner: mirror of supabase/migrations/20261224000700_child_records_share_vehicle_owner.sql
+begin;
+do $$
+declare
+  v_tables constant text[] := array[
+    'sessions', 'vehicle_baselines', 'session_changes', 'session_feedback',
+    'ai_recommendations', 'race_engineer_memory', 'telemetry_summaries', 'product_events'
+  ];
+  v_table text;
+  v_old_keys text[];
+  v_count bigint;
+  v_mismatches text[] := '{}';
+begin
+  lock table public.vehicles, public.sessions, public.vehicle_baselines, public.session_changes,
+    public.session_feedback, public.ai_recommendations, public.race_engineer_memory,
+    public.telemetry_summaries, public.product_events
+    in access exclusive mode;
+
+  foreach v_table in array v_tables loop
+    execute format(
+      'select count(*) from public.%I c join public.vehicles v on v.id = c.vehicle_id where v.user_id is distinct from c.user_id',
+      v_table
+    ) into v_count;
+    if v_count > 0 then
+      v_mismatches := v_mismatches || format('%s (%s)', v_table, v_count);
+    end if;
+  end loop;
+
+  if cardinality(v_mismatches) > 0 then
+    raise exception 'records whose vehicle has a different owner: %. Nothing was changed.', array_to_string(v_mismatches, ', ')
+      using errcode = '23503',
+            hint = 'List them with the precheck in docs/beta-runbook.md, "Hold records to their vehicle''s owner, by hand", and decide what each one should be before running this again.';
+  end if;
+
+  create unique index if not exists vehicles_id_user_id_key on public.vehicles (id, user_id);
+
+  foreach v_table in array v_tables loop
+    continue when exists (
+      select 1 from pg_catalog.pg_constraint k
+       where k.conrelid = format('public.%I', v_table)::regclass
+         and k.conname = v_table || '_vehicle_owner_fkey'
+    );
+
+    select array_agg(k.conname::text) into v_old_keys
+      from pg_catalog.pg_constraint k
+     where k.conrelid = format('public.%I', v_table)::regclass
+       and k.confrelid = 'public.vehicles'::regclass
+       and k.contype = 'f'
+       and k.confdeltype = 'c'
+       and cardinality(k.conkey) = 1;
+    if v_old_keys is null or cardinality(v_old_keys) <> 1 then
+      raise exception 'public.% should have exactly one cascading foreign key to vehicles, found %. Nothing was changed.',
+        v_table, coalesce(cardinality(v_old_keys), 0);
+    end if;
+
+    execute format('alter table public.%I drop constraint %I', v_table, v_old_keys[1]);
+    execute format(
+      'alter table public.%I add constraint %I foreign key (vehicle_id, user_id) references public.vehicles (id, user_id) on delete cascade',
+      v_table, v_table || '_vehicle_owner_fkey'
+    );
+  end loop;
+end;
+$$;
+commit;
+```
+
+**3. Verify.** Run the second precheck query again. Expect nine rows: the eight
+tables each with one `..._vehicle_owner_fkey`, `FOREIGN KEY (vehicle_id, user_id)
+REFERENCES vehicles(id, user_id) ON DELETE CASCADE`, and `service_books`
+unchanged, since its owner is its vehicle's owner. Row 37 of
+`scripts/sql/audit-migrations-against-database.sql` then reads `present`.
+
+**4. Rollback.** Puts the single-column keys back. No row is touched.
+
+```sql
+-- hosted-vehicle-owner-rollback
+begin;
+alter table public.sessions drop constraint sessions_vehicle_owner_fkey;
+alter table public.sessions add constraint sessions_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.vehicle_baselines drop constraint vehicle_baselines_vehicle_owner_fkey;
+alter table public.vehicle_baselines add constraint vehicle_baselines_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.session_changes drop constraint session_changes_vehicle_owner_fkey;
+alter table public.session_changes add constraint session_changes_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.session_feedback drop constraint session_feedback_vehicle_owner_fkey;
+alter table public.session_feedback add constraint session_feedback_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.ai_recommendations drop constraint ai_recommendations_vehicle_owner_fkey;
+alter table public.ai_recommendations add constraint ai_recommendations_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.race_engineer_memory drop constraint race_engineer_memory_vehicle_owner_fkey;
+alter table public.race_engineer_memory add constraint race_engineer_memory_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.telemetry_summaries drop constraint telemetry_summaries_vehicle_owner_fkey;
+alter table public.telemetry_summaries add constraint telemetry_summaries_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+alter table public.product_events drop constraint product_events_vehicle_owner_fkey;
+alter table public.product_events add constraint product_events_vehicle_id_fkey
+  foreign key (vehicle_id) references public.vehicles (id) on delete cascade;
+drop index public.vehicles_id_user_id_key;
+commit;
+```
+
 ## Invite a Rider
 
 ```bash

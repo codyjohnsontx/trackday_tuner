@@ -76,6 +76,7 @@ const OPEN_SERVICE_BOOK_SHARE = "to_regprocedure('public.open_service_book_share
 const SERVICE_BOOK_SHARES_PIN = "to_regprocedure('public.service_book_shares_pin()')";
 const SERVICE_BOOKS_PIN_OWNER_TIME_ZONE = "to_regprocedure('public.service_books_pin_owner_time_zone()')";
 const SERVICE_BOOK_SHARING_MIGRATION = '20261016000500_add_service_book_sharing';
+const VEHICLE_OWNER_MIGRATION = '20261224000700_child_records_share_vehicle_owner';
 /**
  * Replaces six function bodies earlier migrations created - the entry pin and
  * history, the session create, the entry save and the attachment reserve and
@@ -801,6 +802,23 @@ export const MIGRATION_PROBES = {
           `and (select md5(p.prosrc) = '${functionBodyMd5(SERVICE_BOOK_TRANSFER_MIGRATION, signature.match(/public\.(\w+)\(/)[1])}' ` +
           `from pg_proc p where p.oid = ${signature})`,
       ),
+    ],
+  },
+  [VEHICLE_OWNER_MIGRATION]: {
+    note: [
+      'Each record and its vehicle have one owner: the eight tables with both a',
+      'user_id and a vehicle_id reference vehicles by the pair, validated and',
+      'cascading, and no single-column key is left beside it.',
+    ],
+    kind: 'foreign keys',
+    object: 'the <table>_vehicle_owner_fkey keys to public.vehicles (id, user_id)',
+    present: [
+      '(select count(*) = 8 from pg_constraint k',
+      "         where k.contype = 'f' and k.confrelid = to_regclass('public.vehicles') and k.convalidated",
+      "           and k.confdeltype = 'c' and cardinality(k.conkey) = 2 and k.conname like '%\\_vehicle\\_owner\\_fkey')",
+      'and not exists (select 1 from pg_constraint k',
+      "                 where k.contype = 'f' and k.confrelid = to_regclass('public.vehicles')",
+      "                   and cardinality(k.conkey) = 1 and k.conrelid <> to_regclass('public.service_books'))",
     ],
   },
 };
