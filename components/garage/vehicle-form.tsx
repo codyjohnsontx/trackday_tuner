@@ -49,7 +49,9 @@ export function VehicleForm({ vehicle }: VehicleFormProps) {
     }
 
     startTransition(async () => {
-      let photoUrl: string | null = vehicle?.photo_url ?? null;
+      // Undefined unless the rider changed the photo, so a page left open while
+      // the photo was replaced elsewhere cannot put the old one back.
+      let photoUrl: string | null | undefined = vehicle?.photo_url && !photoPreview ? null : undefined;
 
       if (photoFile) {
         const supabase = createClient();
