@@ -279,10 +279,10 @@ any grant. A table-level grant to `public` also shows here, because
 though the block, mirroring the migration, revokes only from `anon` and
 `authenticated` (see the note under "Verify").
 
-**1. Confirm every table the block names exists.** The block runs as one
-transaction, so a missing table fails all of it, and a table this app reads
-being absent is its own finding - stop and escalate rather than editing a line
-out.
+**1. Confirm every table and function the block names exists.** The block runs
+as one transaction, so one missing object fails all of it. The two are handled
+differently. A table this app reads being absent is its own finding - stop and
+escalate rather than editing a line out.
 
 ```sql
 -- hosted-grants-tables: the tables 20260719001100 grants to authenticated
@@ -297,9 +297,49 @@ where table_schema = 'public'
   );
 ```
 
-Expect `15`.
+Expect `15`. Then the functions, by their identity arguments, because a function
+of the same name with other arguments is a different function and the block's
+statements do not reach it:
 
-**2. Run this block, whole, in the SQL editor.** It is
+```sql
+-- hosted-grants-functions: the functions 20260719001100 decides execute on
+select
+  signature,
+  to_regprocedure(signature) is not null as present,
+  has_function_privilege('anon', to_regprocedure(signature), 'execute') as anon_can_execute,
+  has_function_privilege('authenticated', to_regprocedure(signature), 'execute') as authenticated_can_execute
+from (values
+  ('public.record_race_engineer_memory_feedback(uuid, uuid, uuid, uuid, text, date, text, text[], text)'),
+  ('public.save_session_outcome(uuid, uuid, uuid, uuid, text, smallint, text[], text, smallint)')
+) as named(signature)
+order by signature;
+```
+
+Expect two rows, both with `present` true. Only `present` matters at this step;
+the two execute columns are read in step 3, after the block has set them, and
+are null for a function that is not present.
+
+A row with `present` false means the hosted schema is behind the repository: the
+migration that creates that function has not been applied there in full.
+`20260422000400_add_adaptive_race_engineer.sql` creates
+`record_race_engineer_memory_feedback`, and
+`20260716000800_add_session_outcomes.sql` creates `save_session_outcome`. That
+does not have to hold up the rest of the grants:
+
+- In step 2, drop the pair of each function reported missing: its
+  `revoke execute on function` and its `grant execute on function`. Keep the pair
+  of any function that is present, and always keep every table, sequence and
+  default-privilege statement.
+- Report each missing function, and check what else the schema is behind on with
+  "Check the hosted schema for drift" above.
+- Keep each dropped pair. The migration that creates the function does not decide
+  its execute privilege; the pair does. Run the pair straight after that
+  migration is applied, then run this query again and expect `present` true,
+  `anon_can_execute` false and `authenticated_can_execute` true for that
+  function.
+
+**2. Run this block in the SQL editor**, whole unless step 1 reported a missing
+function. It is
 `supabase/migrations/20260719001100_grant_data_api_access.sql` with its
 comments removed, in the order that file runs, inside a transaction so an error
 anywhere applies nothing. `tests/unit/hosted-grants-runbook.test.ts` fails if
@@ -361,9 +401,9 @@ already gave it (it is the trusted server identity and bypasses RLS either
 way), the legacy default privilege on *functions* for the Data API roles is
 not withdrawn (a new function's own migration decides its execute, exactly as
 `.agents/skills/trackday-database/SKILL.md` requires), and no function other than the two named changes hands.
-A `function ... does not exist` error on one of those two means the hosted
-project is missing an RPC the app calls, which is a finding to escalate, not a
-line to delete.
+A `function ... does not exist` error on one of those two means the block
+applied nothing: go back to the function check in step 1, which says which
+statements to drop, and run the block again.
 
 **3. Verify.** The first query is the one that was `true` on 2026-08-25:
 
@@ -401,7 +441,11 @@ group by grantee, table_name
 order by grantee, table_name;
 ```
 
-Expect no `anon` row at all, and exactly these fifteen for `authenticated`.
+Expect no `anon` row at all, and exactly the fifteen listed below for
+`authenticated`. Then run the function query from step 1 again. For each function
+whose pair was run, expect `present` true, `anon_can_execute` false and
+`authenticated_can_execute` true. `anon` inherits a grant to `public`, so the
+false covers that too.
 
 If `rider_can_update_profiles` still reads `true` after the block, the residual
 grant is not one the block reaches. The block mirrors the migration, which
@@ -461,8 +505,9 @@ only, on every table and sequence. `anon` is left as the block set it: the app
 never reads or writes any table as anon, since every unauthenticated write goes
 through the service client, so restoring it would reopen surface without
 recovering anything. Truncate, references and trigger are not restored because
-nothing uses them, and the two function grants are left as the block set them
-because `authenticated` still holds execute on both.
+nothing uses them. Function privileges are left alone too: `authenticated` still
+holds execute on each function whose pair was run, and a pair dropped in step 2
+is not part of the rollback.
 
 ```sql
 -- hosted-grants-rollback: reopens the escalation on profiles; recover the app, then come back
