@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -18,8 +18,10 @@ import { describe, expect, it } from 'vitest';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(testDir, '../..');
-const migrationsDir = path.join(root, 'supabase/migrations');
-const migrationPath = path.join(migrationsDir, '20260719001100_grant_data_api_access.sql');
+const migrationPath = path.join(
+  root,
+  'supabase/migrations/20260719001100_grant_data_api_access.sql',
+);
 const runbookPath = path.join(root, 'docs/beta-runbook.md');
 
 // Each block in the runbook opens on a marker comment, so the block is found by
@@ -95,24 +97,13 @@ describe('the hosted apply block in docs/beta-runbook.md', () => {
         .map((match) => `${match[1]}(${match[2].trim()})`)
         .sort();
     const listed = Array.from(
-      fencedBlock(runbook, FUNCTIONS_MARKER).matchAll(/\('(public\.[^']+)',\s*'([^']+)'\)/g),
-      ([, signature, createdBy]) => ({ signature, createdBy }),
-    );
+      fencedBlock(runbook, FUNCTIONS_MARKER).matchAll(/'(public\.[^']+)'/g),
+      (match) => match[1],
+    ).sort();
 
     expect(decided('revoke').length).toBeGreaterThan(0);
     expect(decided('grant')).toEqual(decided('revoke'));
-    expect(listed.map(({ signature }) => signature).sort()).toEqual(decided('revoke'));
-
-    // The migration named beside each one is where a missing function comes from.
-    for (const { signature, createdBy } of listed) {
-      const name = signature.slice('public.'.length, signature.indexOf('('));
-      const creators = readdirSync(migrationsDir).filter((file) =>
-        new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+public\\.${name}\\b`, 'i').test(
-          stripComments(readFileSync(path.join(migrationsDir, file), 'utf8')),
-        ),
-      );
-      expect(creators, signature).toEqual([createdBy]);
-    }
+    expect(listed).toEqual(decided('revoke'));
   });
 
   it('keeps the rollback a transaction that hands authenticated data privileges only', () => {

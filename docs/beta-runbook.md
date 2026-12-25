@@ -303,29 +303,40 @@ statements do not reach it:
 
 ```sql
 -- hosted-grants-functions: the functions 20260719001100 decides execute on
-select signature, created_by, to_regprocedure(signature) is not null as present
+select
+  signature,
+  to_regprocedure(signature) is not null as present,
+  has_function_privilege('anon', to_regprocedure(signature), 'execute') as anon_can_execute,
+  has_function_privilege('authenticated', to_regprocedure(signature), 'execute') as authenticated_can_execute
 from (values
-  ('public.record_race_engineer_memory_feedback(uuid, uuid, uuid, uuid, text, date, text, text[], text)',
-   '20260422000400_add_adaptive_race_engineer.sql'),
-  ('public.save_session_outcome(uuid, uuid, uuid, uuid, text, smallint, text[], text, smallint)',
-   '20260716000800_add_session_outcomes.sql')
-) as named(signature, created_by)
+  ('public.record_race_engineer_memory_feedback(uuid, uuid, uuid, uuid, text, date, text, text[], text)'),
+  ('public.save_session_outcome(uuid, uuid, uuid, uuid, text, smallint, text[], text, smallint)')
+) as named(signature)
 order by signature;
 ```
 
-Expect two rows, both with `present` true. A row with `present` false means the
-hosted schema is behind the repository: the migration in `created_by` has not
-been applied there in full. That does not have to hold up the rest of the grants:
+Expect two rows, both with `present` true. Only `present` matters at this step;
+the two execute columns are read in step 3, after the block has set them, and
+are null for a function that is not present.
 
-- In step 2, drop only that function's two statements, its
-  `revoke execute on function` and its `grant execute on function`. Keep every
-  other statement, the other function's pair included. Never drop them all.
-- Report the missing function, and check what else the schema is behind on with
+A row with `present` false means the hosted schema is behind the repository: the
+migration that creates that function has not been applied there in full.
+`20260422000400_add_adaptive_race_engineer.sql` creates
+`record_race_engineer_memory_feedback`, and
+`20260716000800_add_session_outcomes.sql` creates `save_session_outcome`. That
+does not have to hold up the rest of the grants:
+
+- In step 2, drop the pair of each function reported missing: its
+  `revoke execute on function` and its `grant execute on function`. Keep the pair
+  of any function that is present, and always keep every table, sequence and
+  default-privilege statement.
+- Report each missing function, and check what else the schema is behind on with
   "Check the hosted schema for drift" above.
-- Keep the two dropped statements. The migration that creates the function does
-  not decide its execute privilege, so the function arrives executable by
-  `public`. Run the pair straight after that migration is applied, then run this
-  query again.
+- Keep each dropped pair. The migration that creates the function does not decide
+  its execute privilege; the pair does. Run the pair straight after that
+  migration is applied, then run this query again and expect `present` true,
+  `anon_can_execute` false and `authenticated_can_execute` true for that
+  function.
 
 **2. Run this block in the SQL editor**, whole unless step 1 reported a missing
 function. It is
@@ -430,7 +441,11 @@ group by grantee, table_name
 order by grantee, table_name;
 ```
 
-Expect no `anon` row at all, and exactly these fifteen for `authenticated`.
+Expect no `anon` row at all, and exactly the fifteen listed below for
+`authenticated`. Then run the function query from step 1 again. For each function
+whose pair was run, expect `present` true, `anon_can_execute` false and
+`authenticated_can_execute` true. `anon` inherits a grant to `public`, so the
+false covers that too.
 
 If `rider_can_update_profiles` still reads `true` after the block, the residual
 grant is not one the block reaches. The block mirrors the migration, which
@@ -490,8 +505,9 @@ only, on every table and sequence. `anon` is left as the block set it: the app
 never reads or writes any table as anon, since every unauthenticated write goes
 through the service client, so restoring it would reopen surface without
 recovering anything. Truncate, references and trigger are not restored because
-nothing uses them, and the two function grants are left as the block set them
-because `authenticated` still holds execute on both.
+nothing uses them. Function privileges are left alone too: `authenticated` still
+holds execute on each function whose pair was run, and a pair dropped in step 2
+is not part of the rollback.
 
 ```sql
 -- hosted-grants-rollback: reopens the escalation on profiles; recover the app, then come back
