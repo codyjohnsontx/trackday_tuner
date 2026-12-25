@@ -279,10 +279,10 @@ any grant. A table-level grant to `public` also shows here, because
 though the block, mirroring the migration, revokes only from `anon` and
 `authenticated` (see the note under "Verify").
 
-**1. Confirm every table the block names exists.** The block runs as one
-transaction, so a missing table fails all of it, and a table this app reads
-being absent is its own finding - stop and escalate rather than editing a line
-out.
+**1. Confirm every table and function the block names exists.** The block runs
+as one transaction, so one missing object fails all of it. The two are handled
+differently. A table this app reads being absent is its own finding - stop and
+escalate rather than editing a line out.
 
 ```sql
 -- hosted-grants-tables: the tables 20260719001100 grants to authenticated
@@ -297,9 +297,38 @@ where table_schema = 'public'
   );
 ```
 
-Expect `15`.
+Expect `15`. Then the functions, by their identity arguments, because a function
+of the same name with other arguments is a different function and the block's
+statements do not reach it:
 
-**2. Run this block, whole, in the SQL editor.** It is
+```sql
+-- hosted-grants-functions: the functions 20260719001100 decides execute on
+select signature, created_by, to_regprocedure(signature) is not null as present
+from (values
+  ('public.record_race_engineer_memory_feedback(uuid, uuid, uuid, uuid, text, date, text, text[], text)',
+   '20260422000400_add_adaptive_race_engineer.sql'),
+  ('public.save_session_outcome(uuid, uuid, uuid, uuid, text, smallint, text[], text, smallint)',
+   '20260716000800_add_session_outcomes.sql')
+) as named(signature, created_by)
+order by signature;
+```
+
+Expect two rows, both with `present` true. A row with `present` false means the
+hosted schema is behind the repository: the migration in `created_by` has not
+been applied there in full. That does not have to hold up the rest of the grants:
+
+- In step 2, drop only that function's two statements, its
+  `revoke execute on function` and its `grant execute on function`. Keep every
+  other statement, the other function's pair included. Never drop them all.
+- Report the missing function, and check what else the schema is behind on with
+  "Check the hosted schema for drift" above.
+- Keep the two dropped statements. The migration that creates the function does
+  not decide its execute privilege, so the function arrives executable by
+  `public`. Run the pair straight after that migration is applied, then run this
+  query again.
+
+**2. Run this block in the SQL editor**, whole unless step 1 reported a missing
+function. It is
 `supabase/migrations/20260719001100_grant_data_api_access.sql` with its
 comments removed, in the order that file runs, inside a transaction so an error
 anywhere applies nothing. `tests/unit/hosted-grants-runbook.test.ts` fails if
@@ -361,9 +390,9 @@ already gave it (it is the trusted server identity and bypasses RLS either
 way), the legacy default privilege on *functions* for the Data API roles is
 not withdrawn (a new function's own migration decides its execute, exactly as
 `.agents/skills/trackday-database/SKILL.md` requires), and no function other than the two named changes hands.
-A `function ... does not exist` error on one of those two means the hosted
-project is missing an RPC the app calls, which is a finding to escalate, not a
-line to delete.
+A `function ... does not exist` error on one of those two means the block
+applied nothing: go back to the function check in step 1, which says which
+statements to drop, and run the block again.
 
 **3. Verify.** The first query is the one that was `true` on 2026-08-25:
 
