@@ -276,6 +276,10 @@ assert fails them.
   the identity row the way GoTrue does - as `supabase_auth_admin`, through `psql`
   inside the stack's database container (`tests/db/helpers/auth-database.ts`),
   which needs Docker and the container `supabase_db_<project_id>`.
+- `hosted-grants-functions.spec.ts` runs the function check of the hosted grants
+  in `docs/beta-runbook.md` as written there, through the same `psql` helper:
+  both functions decided, each one dropped, and each one with its execute
+  privilege changed, every change rolled back.
 - `relink-legacy-session-tracks.spec.ts` calls `relink_legacy_session_tracks`
   (`20261004002800`) with the service role over legacy rows it writes straight
   to `sessions`: a name or alias linked to its circuit, a name over an alias, a

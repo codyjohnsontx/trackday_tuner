@@ -29,6 +29,7 @@ const runbookPath = path.join(root, 'docs/beta-runbook.md');
 const BLOCK_MARKER =
   '-- hosted-grants: mirror of supabase/migrations/20260719001100_grant_data_api_access.sql';
 const TABLES_MARKER = '-- hosted-grants-tables:';
+const FUNCTIONS_MARKER = '-- hosted-grants-functions:';
 const ROLLBACK_MARKER = '-- hosted-grants-rollback:';
 
 function stripComments(sql: string): string {
@@ -84,6 +85,25 @@ describe('the hosted apply block in docs/beta-runbook.md', () => {
     // The documented answer to that query is the count, and it has to move with
     // the list.
     expect(runbook).toContain(`Expect \`${granted.length}\`.`);
+  });
+
+  it('pre-checks exactly the functions the migration decides execute on, by identity arguments', () => {
+    // Each function is one revoke and one grant, which is the pair the runbook
+    // says to drop when that function is missing.
+    const decided = (verb: 'grant' | 'revoke') =>
+      statements(migration)
+        .map((statement) => new RegExp(`^${verb} .*? on function (\\S+?)\\s*\\(([^)]*)\\)`).exec(statement))
+        .filter((match) => match !== null)
+        .map((match) => `${match[1]}(${match[2].trim()})`)
+        .sort();
+    const listed = Array.from(
+      fencedBlock(runbook, FUNCTIONS_MARKER).matchAll(/'(public\.[^']+)'/g),
+      (match) => match[1],
+    ).sort();
+
+    expect(decided('revoke').length).toBeGreaterThan(0);
+    expect(decided('grant')).toEqual(decided('revoke'));
+    expect(listed).toEqual(decided('revoke'));
   });
 
   it('keeps the rollback a transaction that hands authenticated data privileges only', () => {
