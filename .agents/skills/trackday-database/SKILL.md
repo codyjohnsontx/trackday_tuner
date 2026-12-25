@@ -195,6 +195,12 @@ renders its own photos and the rule is not a second copy of the URL. It once nam
 passed, because nothing looked at the card. Seeded tracks are a migration too -
 see "A circuit is an identity" in the `trackday-session-domain` skill.
 
+**A table with both a `user_id` and a `vehicle_id` references the vehicle by the
+pair**: `foreign key (vehicle_id, user_id) references public.vehicles (id, user_id)`
+(20261224000700), and by no second key on `vehicle_id` alone, which would make a
+Data API embed of `vehicles` ambiguous. Policies do not cover the service role; the
+key does. `tests/db/vehicle-owner.spec.ts` fails on a table that misses it.
+
 **Retained AI question text (`ai_request_text`, 20260924001700) is the one table a
 rider may DELETE and must never UPDATE or INSERT.** Deleting is the rider's control
 over their own text; UPDATE would let them move `retain_until` past the 90 days the
