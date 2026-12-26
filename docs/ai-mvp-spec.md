@@ -109,6 +109,8 @@ rider sees it.
 - Keep adjustments small and incremental.
 - Suggest one primary change first, then optional secondary checks.
 - Refuse when context is insufficient or question is out-of-domain.
+- Serve an answer at `low` confidence when the rider logged nothing for the
+  session and the answer cites only general sources (`no_session_data`).
 - Reject a dangerous PREMISE in the request rather than refusing it: every other
   layer reads the response, so `lib/rag/premise-guard.ts` reads what was asked
   and `/api/ai/tuning-advice` stamps the rejection after `evaluateAdvicePolicy`,

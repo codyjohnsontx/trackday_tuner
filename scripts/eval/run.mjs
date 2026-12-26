@@ -1526,6 +1526,7 @@ async function runCase(testCase, deps) {
     model: result.model,
     fallbackDataUsed: prepared.fallbackDataUsed,
     validSessionIds: prepared.allowedSessionIds,
+    loggedData: prepared.loggedData,
   };
 }
 
@@ -2430,6 +2431,7 @@ export async function main(argv) {
           evaluateAdvicePolicy,
           fallbackDataUsed: outcome.fallbackDataUsed,
           validSessionIds: outcome.validSessionIds,
+          loggedData: outcome.loggedData,
           shouldRefuse: testCase.should_refuse === true,
           expectPremiseRejection: testCase.expected_premise_rejection === true,
         });
@@ -2530,6 +2532,7 @@ export async function main(argv) {
             evaluateAdvicePolicy,
             fallbackDataUsed: outcome.fallbackDataUsed,
             validSessionIds: outcome.validSessionIds,
+            loggedData: outcome.loggedData,
             retrievedSources: outcome.retrievedSources,
             mustMention: testCase.must_mention ?? [],
             shouldRefuse: testCase.should_refuse === true,

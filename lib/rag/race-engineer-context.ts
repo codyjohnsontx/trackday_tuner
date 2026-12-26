@@ -183,14 +183,34 @@ export function selectSimilarSessions(params: {
     .slice(0, params.limit ?? 6);
 }
 
+/**
+ * Whether the rider logged anything a setup answer can rest on: a note, a tire
+ * pressure or a suspension setting. It sets the prompt's `manual` flag and
+ * decides whether `evaluateAdvicePolicy` lets an answer read as confident, so a
+ * setting missing from this list costs a rider who logged only that setting
+ * their confidence. `direction` is absent on purpose: the form stores a default
+ * for it on every session.
+ */
 export function hasManualSessionData(session: Session): boolean {
-  return Boolean(
-    leafText(session.notes) ||
-      leafText(session.tires?.front?.pressure) ||
-      leafText(session.tires?.rear?.pressure) ||
-      leafText(session.suspension?.front?.rebound) ||
-      leafText(session.suspension?.rear?.rebound),
-  );
+  const { front, rear } = session.suspension ?? {};
+  const geometry = session.extra_modules?.geometry;
+  return [
+    session.notes,
+    session.tires?.front?.pressure,
+    session.tires?.rear?.pressure,
+    session.tires?.front?.hot_pressure,
+    session.tires?.rear?.hot_pressure,
+    front?.preload,
+    front?.compression,
+    front?.rebound,
+    rear?.preload,
+    rear?.compression,
+    rear?.rebound,
+    geometry?.sag_front,
+    geometry?.sag_rear,
+    geometry?.fork_height,
+    geometry?.rear_ride_height,
+  ].some((value) => leafText(value) !== '');
 }
 
 /**

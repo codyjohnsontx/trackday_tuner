@@ -349,7 +349,7 @@ walks both crashes through the real server actions.
 
 **`formatValue` IS NOT THE ONLY READER OF THOSE LEAVES, AND IT IS NOT THE FIRST
 ONE A REQUEST REACHES.** `lib/rag/race-engineer-context.ts` reads
-`tires.*.pressure`, `tires.*.compound` and `suspension.*.rebound` in
+the tire, suspension and geometry leaves in
 `hasManualSessionData` and `selectSimilarSessions`, and both routes call it
 BEFORE the prompt is built - tuning-advice through `loadRaceEngineerContext`,
 day-plan inline - so fixing only the formatter left every one of those leaves
@@ -578,6 +578,14 @@ in, so every covered dash still separates a range. The regression set is
 the ceiling, the at-ceiling, the missing-number, a negative and a range per dash
 character pinned beside each other - and the rider-facing walk is
 `tests/unit/negative-magnitude-refused.test.ts`.
+
+**A session with nothing logged is not answered confidently.** With no pressure,
+suspension or sag setting and no note (`hasManualSessionData`), and no cited
+session that holds data, `evaluateAdvicePolicy` serves the answer at `low` and
+records `no_session_data`. Citing the blank session itself does not count, and
+neither does the `data_used` the model claims. The `prepare*` functions return
+`loggedData` beside the prompt; a day plan has no session of its own, so any
+recent session holding data is enough.
 
 **An empty `recommended_changes` list is checked as prose.** `evaluateAdvicePolicy`
 validates component, direction and magnitude by iterating the structured field, so

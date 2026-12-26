@@ -188,8 +188,8 @@ describe('the setup jsonb a rider can actually have stored', () => {
       rear: { ...baseSession.tires.rear, pressure: '' },
     },
     suspension: {
-      front: { ...baseSession.suspension.front, rebound: '' },
-      rear: { ...baseSession.suspension.rear, rebound: '' },
+      front: { preload: '', compression: '', rebound: '', direction: 'out' },
+      rear: { preload: '', compression: '', rebound: '', direction: 'out' },
     },
   } as unknown as Session;
 
@@ -254,6 +254,21 @@ describe('the setup jsonb a rider can actually have stored', () => {
     ],
   ])('reads manual data off a session with %s', (_label, partial, expected) => {
     expect(hasManualSessionData({ ...noManualText, ...partial } as Session)).toBe(expected);
+  });
+
+  it.each([
+    ['front preload', { suspension: { front: { preload: '4' } } }],
+    ['front compression', { suspension: { front: { compression: '10' } } }],
+    ['rear preload', { suspension: { rear: { preload: '6' } } }],
+    ['rear compression', { suspension: { rear: { compression: '12' } } }],
+    ['hot pressure', { tires: { front: { pressure: '', hot_pressure: '34' } } }],
+    ['sag', { extra_modules: { geometry: { sag_front: '35' } } }],
+  ])('counts a session whose only logged setting is %s', (_label, partial) => {
+    expect(hasManualSessionData({ ...noManualText, ...partial } as unknown as Session)).toBe(true);
+  });
+
+  it('does not count the suspension direction, which the form stores by default', () => {
+    expect(hasManualSessionData(noManualText)).toBe(false);
   });
 
   /**

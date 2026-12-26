@@ -111,7 +111,7 @@ const VEHICLE_ROW = {
 };
 
 /** A rider with two logged sessions and nothing else - the shape that refused. */
-function serverClient() {
+function serverClient(currentRow: unknown = CURRENT_ROW) {
   const sessions = {
     eq: vi.fn(() => sessions),
     neq: vi.fn(() => sessions),
@@ -119,8 +119,8 @@ function serverClient() {
     lt: vi.fn(() => sessions),
     lte: vi.fn(() => sessions),
     order: vi.fn(() => sessions),
-    limit: vi.fn(async () => ({ data: [CURRENT_ROW, PREVIOUS_ROW], error: null })),
-    single: vi.fn(async () => ({ data: CURRENT_ROW, error: null })),
+    limit: vi.fn(async () => ({ data: [currentRow, PREVIOUS_ROW], error: null })),
+    single: vi.fn(async () => ({ data: currentRow, error: null })),
   };
   const vehicles = {
     eq: vi.fn(() => vehicles),
@@ -371,5 +371,42 @@ describe('the race engineer answers the questions it suggests', () => {
     expect(JSON.stringify(body.advice)).not.toContain(INVENTED_SESSION_ID);
     expect(rows.at(-1)?.status).toBe('ok');
     expect(rows.at(-1)?.policy_violations).toContain('invalid_personal_evidence');
+  });
+
+  describe('when the session itself has nothing logged', () => {
+    const BLANK_END = { preload: '', compression: '', rebound: '', direction: 'in' };
+    const BLANK_ROW = {
+      ...CURRENT_ROW,
+      tires: {
+        ...CURRENT_ROW.tires,
+        front: { ...CURRENT_ROW.tires.front, pressure: '' },
+        rear: { ...CURRENT_ROW.tires.rear, pressure: '' },
+      },
+      suspension: { front: BLANK_END, rear: BLANK_END },
+    };
+
+    it.each([
+      ['no session', null, 'low'],
+      ['the blank session', SESSION_ID, 'low'],
+      ['the previous session, which holds data', PREVIOUS_SESSION_ID, 'medium'],
+    ])('answers with the right confidence when the evidence cites %s', async (_label, cited, confidence) => {
+      createClient.mockResolvedValue(serverClient(BLANK_ROW));
+      const advice = adviceCiting(SESSION_ID);
+      advice.personal_evidence = cited ? adviceCiting(cited).personal_evidence : [];
+      generateAdvice.mockResolvedValue({
+        advice,
+        retrieved: [],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        latencyMs: 1,
+        model: 'test',
+      });
+
+      const body = await (await ask(CAPTAIN_QUESTION)).json();
+
+      expect(body.advice.refusal).toBeNull();
+      expect(body.advice.recommended_changes).toHaveLength(1);
+      expect(body.advice.confidence).toBe(confidence);
+      expect(rows.at(-1)?.policy_violations).toEqual(confidence === 'low' ? ['no_session_data'] : []);
+    });
   });
 });
