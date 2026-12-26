@@ -261,10 +261,14 @@ describe('the setup jsonb a rider can actually have stored', () => {
     ['front compression', { suspension: { front: { compression: '10' } } }],
     ['rear preload', { suspension: { rear: { preload: '6' } } }],
     ['rear compression', { suspension: { rear: { compression: '12' } } }],
-    ['hot pressure', { tires: { front: { pressure: '', hot_pressure: '34' } } }],
     ['sag', { extra_modules: { geometry: { sag_front: '35' } } }],
   ])('counts a session whose only logged setting is %s', (_label, partial) => {
     expect(hasManualSessionData({ ...noManualText, ...partial } as unknown as Session)).toBe(true);
+  });
+
+  it('does not count a hot pressure, which no prompt prints', () => {
+    const tires = { front: { pressure: '', hot_pressure: '34' }, rear: { pressure: '', hot_pressure: '36' } };
+    expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
   });
 
   it('does not count the suspension direction, which the form stores by default', () => {

@@ -22,6 +22,7 @@ import {
   buildDayTrend,
   dayPlanNoHistoryTrend,
   hasDegradedContextPrefix,
+  hasLoggedPressureOrNote,
   hasManualSessionData,
   withDegradedContextPrefix,
   type RaceEngineerContext,
@@ -1150,16 +1151,20 @@ function collectDayPlanSessionIds(
  * The printed sessions that hold something the rider logged, for the policy's
  * no-data rule: setup or notes on the session itself, an outcome recorded on
  * it, or an imported telemetry summary. A subset of the accepted ids.
+ *
+ * Only data the prompt prints counts. `sessions` are the ones printed in full
+ * by `formatSessionBlock`; `similar_sessions` prints pressures and notes but no
+ * suspension. A recommendation's `session_id` is where the advice was asked
+ * for, not where its outcome was recorded, so it is not here.
  */
 function sessionIdsWithLoggedData(sessions: Session[], context: RaceEngineerContext): string[] {
   return uniqueIds([
-    ...[...sessions, ...context.similarSessions.map((item) => item.session)]
-      .filter(hasManualSessionData)
-      .map((session) => session.id),
+    ...sessions.filter(hasManualSessionData).map((session) => session.id),
+    ...context.similarSessions
+      .filter((item) => hasLoggedPressureOrNote(item.session))
+      .map((item) => item.session.id),
     ...context.recentFeedback.map((item) => item.session_id),
-    ...context.recentRecommendations
-      .filter((item) => item.status !== 'proposed')
-      .flatMap((item) => [item.session_id, item.outcome_session_id]),
+    ...context.recentRecommendations.map((item) => item.outcome_session_id),
     context.telemetrySummary?.session_id,
   ]);
 }

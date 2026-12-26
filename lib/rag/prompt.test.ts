@@ -1876,6 +1876,61 @@ describe('the ids a prepared prompt prints are the ids it lets the policy accept
     expect(result.advice.refusal).toBeNull();
   });
 
+  describe('and only the ones printed with logged data lift an answer over a blank session', () => {
+    const NOTHING_LOGGED: Partial<Session> = {
+      tires: { front: { brand: '', compound: '', pressure: '' }, rear: { brand: '', compound: '', pressure: '' }, condition: 'scrubbed' },
+      suspension: {
+        front: { preload: '', compression: '', rebound: '', direction: 'out' },
+        rear: { preload: '', compression: '', rebound: '', direction: 'out' },
+      },
+      notes: null,
+    };
+    const BLANK = { ...CURRENT, ...NOTHING_LOGGED };
+    const SUSPENSION_ONLY = { ...NOTHING_LOGGED, suspension: session().suspension };
+
+    function confidenceCiting(sourceSessionId: string, partial: Partial<TuningAdvicePromptInput>) {
+      const prepared = preparedTuning({ session: BLANK, ...partial });
+      expect(prepared.allowedSessionIds).toContain(sourceSessionId);
+      return evaluateAdvicePolicy({
+        advice: adviceCiting(sourceSessionId),
+        fallbackDataUsed: prepared.fallbackDataUsed,
+        validSessionIds: prepared.allowedSessionIds,
+        loggedData: prepared.loggedData,
+      }).advice.confidence;
+    }
+
+    function similarContext(partial: Partial<Session>): RaceEngineerContext {
+      const [similar] = populatedContext().similarSessions;
+      return emptyContext({ similarSessions: [{ ...similar, session: { ...similar.session, ...partial } }] });
+    }
+
+    it.each<[string, Partial<Session>, string]>([
+      ['only suspension, which that block does not print', SUSPENSION_ONLY, 'low'],
+      ['a cold pressure', { ...NOTHING_LOGGED, tires: CURRENT.tires }, 'medium'],
+      ['a note', { ...NOTHING_LOGGED, notes: 'Front pushed.' }, 'medium'],
+    ])('reads a similar session holding %s', (_label, logged, expected) => {
+      expect(confidenceCiting(SIMILAR_SESSION_ID, { raceEngineerContext: similarContext(logged) })).toBe(expected);
+    });
+
+    it('counts suspension on a similar session that is also printed in full', () => {
+      expect(confidenceCiting(SIMILAR_SESSION_ID, {
+        previousSession: { ...PREVIOUS, ...SUSPENSION_ONLY, id: SIMILAR_SESSION_ID },
+        raceEngineerContext: similarContext(SUSPENSION_ONLY),
+      })).toBe('medium');
+    });
+
+    it.each([
+      ['the blank session the advice was asked for', SESSION_ID, 'low'],
+      ['the session its outcome was recorded on', OUTCOME_SESSION_ID, 'medium'],
+    ])('reads an applied recommendation through %s', (_label, cited, expected) => {
+      const [applied] = populatedContext().recentRecommendations;
+      const raceEngineerContext = emptyContext({
+        recentRecommendations: [{ ...applied, session_id: SESSION_ID, status: 'applied' }],
+      });
+      expect(confidenceCiting(cited, { raceEngineerContext })).toBe(expected);
+    });
+  });
+
   it('STILL never serves an id that was never printed', () => {
     // The guard exists because an AI citing a track day that never happened, to
     // justify a change to a motorcycle's setup, is how a rider gets hurt. Since

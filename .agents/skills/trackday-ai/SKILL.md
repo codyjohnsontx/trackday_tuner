@@ -579,11 +579,13 @@ the ceiling, the at-ceiling, the missing-number, a negative and a range per dash
 character pinned beside each other - and the rider-facing walk is
 `tests/unit/negative-magnitude-refused.test.ts`.
 
-**A session with nothing logged is not answered confidently.** With no pressure,
+**A session with nothing logged is not answered confidently.** With no cold pressure,
 suspension or sag setting and no note (`hasManualSessionData`), and no cited
 session that holds data, `evaluateAdvicePolicy` serves the answer at `low` and
 records `no_session_data`. Citing the blank session itself does not count, and
-neither does the `data_used` the model claims. The `prepare*` functions return
+neither does the `data_used` the model claims. Only data the prompt prints
+counts: hot pressure never does, and a session printed only in `similar_sessions`
+counts for its cold pressures and notes, not its suspension. The `prepare*` functions return
 `loggedData` beside the prompt; a day plan has no session of its own, so any
 recent session holding data is enough.
 

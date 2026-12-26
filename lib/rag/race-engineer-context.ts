@@ -183,23 +183,26 @@ export function selectSimilarSessions(params: {
     .slice(0, params.limit ?? 6);
 }
 
+/** Whether the session holds a note or a cold pressure, the logged data `similar_sessions` prints. */
+export function hasLoggedPressureOrNote(session: Session): boolean {
+  return [session.notes, session.tires?.front?.pressure, session.tires?.rear?.pressure].some(
+    (value) => leafText(value) !== '',
+  );
+}
+
 /**
- * Whether the rider logged anything a setup answer can rest on: a note, a tire
- * pressure or a suspension setting. It sets the prompt's `manual` flag and
+ * Whether the rider logged anything a setup answer can rest on: a note, a cold
+ * tire pressure or a suspension setting. It sets the prompt's `manual` flag and
  * decides whether `evaluateAdvicePolicy` lets an answer read as confident, so a
  * setting missing from this list costs a rider who logged only that setting
  * their confidence. `direction` is absent on purpose: the form stores a default
- * for it on every session.
+ * for it on every session. So is hot pressure: no prompt prints it, so no answer
+ * can rest on it.
  */
 export function hasManualSessionData(session: Session): boolean {
   const { front, rear } = session.suspension ?? {};
   const geometry = session.extra_modules?.geometry;
-  return [
-    session.notes,
-    session.tires?.front?.pressure,
-    session.tires?.rear?.pressure,
-    session.tires?.front?.hot_pressure,
-    session.tires?.rear?.hot_pressure,
+  return hasLoggedPressureOrNote(session) || [
     front?.preload,
     front?.compression,
     front?.rebound,
