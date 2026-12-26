@@ -1318,12 +1318,12 @@ commit;
 `20260926002100` adds `public.delete_vehicle_if_sessions_unchanged(uuid, jsonb)`,
 which `deleteVehicle` calls instead of a plain delete. The website removes the
 photos of every session on the bike, and the bike's own, first, then calls it
-with the sessions it read; the function locks the bike and those sessions, and deletes only if they
-are still exactly those - a session, or a photo under a new URL, synced from a
-phone in between raises `TT409`, the bike stays, and the rider is asked to
-reload. A photo uploaded to a session's existing path does not change its URL
-and passes; the website removes every cascaded session's path again after the
-delete for that case (see the section above). It is
+with the sessions it read; the function locks the bike and those sessions, and
+deletes only if they are still exactly those - a session, or a session photo
+under a new URL, synced from a phone in between raises `TT409`, the bike stays,
+and the rider is asked to reload. A photo uploaded to a session's existing path
+does not change its URL and passes; the website removes every cascaded session's
+path again after the delete for that case (see the section above). It is
 `security invoker`, so RLS applies as for any rider query. Apply it right after
 "Apply session photos by hand", and before merging the pull request that adds
 it: without it every bike delete fails.
