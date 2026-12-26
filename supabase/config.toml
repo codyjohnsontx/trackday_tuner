@@ -128,7 +128,7 @@ file_size_limit = "50MiB"
 # to a bucket this file does not declare.
 
 # components/garage/vehicle-form.tsx uploads a rider's vehicle photo here under
-# `<user id>/<timestamp>_<file name>` and stores `getPublicUrl` of the object on
+# `<user id>/<timestamp>_<uuid>_<file name>` and stores `getPublicUrl` of the object on
 # the vehicle row, which components/garage/vehicle-card.tsx renders with no
 # session at all - so the bucket is public for reads. Writes are owner-scoped by
 # the policies in that migration. The form offers `accept="image/*"`, and the bucket accepts

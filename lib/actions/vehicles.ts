@@ -17,8 +17,14 @@ import {
   VEHICLE_DELETE_FAILED_AFTER_PHOTOS_MESSAGE,
   VEHICLE_DELETE_FAILED_MESSAGE,
   VEHICLE_DELETE_NOT_FOUND_MESSAGE,
+  VEHICLE_DELETE_PHOTO_FAILED_MESSAGE,
   VEHICLE_DELETE_SESSION_PHOTOS_FAILED_MESSAGE,
   VEHICLE_PHOTO_BUCKET,
+  VEHICLE_PHOTO_CHANGED_MESSAGE,
+  VEHICLE_PHOTO_NOT_FOUND_MESSAGE,
+  VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE,
+  VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE,
+  VEHICLE_PHOTO_SAVE_FAILED_MESSAGE,
   type VehicleDeletionCounts,
 } from '@/lib/vehicle-delete';
 import { SESSION_PHOTO_BUCKET, sessionPhotoObjectPath } from '@/lib/session-delete';
@@ -133,6 +139,11 @@ export async function getVehicle(id: string): Promise<ActionResult<Vehicle>> {
   return { ok: true, data: data as Vehicle };
 }
 
+/**
+ * Update a bike. `photo_url` is left out unless the rider changed the photo: a
+ * value here that differs from the stored one replaces or clears the photo, and
+ * takes the old one off the public bucket (`changeVehiclePhoto`).
+ */
 export async function updateVehicle(
   id: string,
   input: UpdateVehicleInput,
@@ -150,15 +161,117 @@ export async function updateVehicle(
   }
 
   const supabase = await createClient();
+  const { photo_url: photoUrl, ...details } = input;
+  if (photoUrl !== undefined) {
+    return changeVehiclePhoto(supabase, user.id, id, details, photoUrl || null);
+  }
+
   const { data, error } = await supabase
     .from('vehicles')
-    .update(input)
+    .update(details)
     .eq('id', id)
     .eq('user_id', user.id)
     .select()
     .single();
 
   if (error) return { ok: false, error: error.message };
+
+  revalidatePath('/garage');
+  return { ok: true, data: data as Vehicle };
+}
+
+/**
+ * Save a bike's details with a new photo, or with none, leaving no old photo in
+ * the public bucket behind a save that reported success.
+ *
+ * This follows the owner's rule for deletes (2026-09-26): the old photo goes
+ * first, and the row changes only once Storage has confirmed. If the row then
+ * cannot be saved, the bike shows a broken photo until the rider tries again,
+ * which finishes it, since an object already gone counts as removed.
+ *
+ * A replacement is already uploaded when this runs, so every failure takes the
+ * new photo back off the bucket unless the row names it.
+ *
+ * The write matches on the photo that was removed, so two tabs changing the
+ * photo at once cannot drop a photo neither of them removed.
+ */
+async function changeVehiclePhoto(
+  supabase: SupabaseServerClient,
+  userId: string,
+  vehicleId: string,
+  details: Omit<UpdateVehicleInput, 'photo_url'>,
+  nextPhoto: string | null,
+): Promise<ActionResult<Vehicle>> {
+  const readVehicle = () =>
+    supabase.from('vehicles').select('*').eq('id', vehicleId).eq('user_id', userId).maybeSingle();
+  const removePhoto = (photoUrl: string | null) =>
+    removeOwnedPhotos(supabase, {
+      bucket: VEHICLE_PHOTO_BUCKET,
+      photoUrls: [photoUrl],
+      ownerId: userId,
+      event: 'vehicle-photo-delete',
+      context: { vehicleId },
+    });
+  const reportUpdateError = (error: CountError) =>
+    reportError('vehicle-photo-update', new Error(error.message), {
+      reason: error.code,
+      table: 'vehicles',
+      details: error.details,
+      hint: error.hint,
+      userId,
+      vehicleId,
+      newPhoto: nextPhoto,
+    });
+  // Best effort, and only once the row is known not to point at the new photo:
+  // a save can land with its answer lost.
+  const discardNewPhoto = async () => {
+    const { data: row, error } = await readVehicle();
+    if (error) reportUpdateError(error);
+    else if (row?.photo_url !== nextPhoto) await removePhoto(nextPhoto);
+  };
+
+  const { data: current, error: readError } = await readVehicle();
+  if (readError) {
+    reportUpdateError(readError);
+    await discardNewPhoto();
+    return { ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_MESSAGE };
+  }
+  if (!current) {
+    await removePhoto(nextPhoto);
+    return { ok: false, error: VEHICLE_PHOTO_NOT_FOUND_MESSAGE };
+  }
+  const oldPhoto = current.photo_url;
+
+  const photoChanges = oldPhoto !== nextPhoto;
+
+  if (photoChanges && !(await removePhoto(oldPhoto))) {
+    await discardNewPhoto();
+    return { ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE };
+  }
+
+  const update = supabase
+    .from('vehicles')
+    .update({ ...details, photo_url: nextPhoto })
+    .eq('id', vehicleId)
+    .eq('user_id', userId);
+  const { data, error } = await (oldPhoto === null ? update.is('photo_url', null) : update.eq('photo_url', oldPhoto))
+    .select()
+    .maybeSingle();
+  if (error) {
+    reportUpdateError(error);
+    await discardNewPhoto();
+    return {
+      ok: false,
+      error:
+        photoChanges && oldPhoto !== null
+          ? VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE
+          : VEHICLE_PHOTO_SAVE_FAILED_MESSAGE,
+    };
+  }
+  if (!data) {
+    await discardNewPhoto();
+    return { ok: false, error: VEHICLE_PHOTO_CHANGED_MESSAGE };
+  }
 
   revalidatePath('/garage');
   return { ok: true, data: data as Vehicle };
@@ -359,6 +472,14 @@ export async function getVehicleDeletionCounts(vehicleId: string): Promise<Actio
  * between that read and the delete is left for the attachment object sweep
  * (`/api/monitoring/service-attachment-sweep`), which removes any object no
  * attachment names once it is a day old.
+ *
+ * The bike's own photo goes last of the three and by the same rule. The guarded
+ * delete does not compare it, but returns the photo the row held, so one swapped
+ * in after the read is removed after the delete. Nothing can bring the bike back
+ * by then, so a failure of either removal after the delete comes back as
+ * `sessionPhotoCleanupFailed`, and the delete form tells the rider. Nothing is
+ * revalidated then: that would re-render the edit page, which redirects once the
+ * bike is gone, and take the message with it.
  */
 export async function deleteVehicle(
   id: string,
@@ -379,6 +500,25 @@ export async function deleteVehicle(
   if (recount.counts.sessionCount !== expectedSessionCount) {
     return { ok: false, error: VEHICLE_DELETE_COUNT_CHANGED_MESSAGE };
   }
+
+  const { data: vehicle, error: vehicleError } = await supabase
+    .from('vehicles')
+    .select('photo_url')
+    .eq('id', id)
+    .eq('user_id', user.id)
+    .maybeSingle();
+  if (vehicleError) {
+    reportError('vehicle-delete', new Error(vehicleError.message), {
+      reason: vehicleError.code,
+      query: 'vehicle-photo',
+      details: vehicleError.details,
+      hint: vehicleError.hint,
+      userId: user.id,
+      vehicleId: id,
+    });
+    return { ok: false, error: VEHICLE_DELETE_FAILED_MESSAGE };
+  }
+  if (!vehicle) return { ok: false, error: VEHICLE_DELETE_NOT_FOUND_MESSAGE };
 
   const serviceBook = await readServiceBookObjects(supabase, id);
   if (!serviceBook.ok) {
@@ -412,8 +552,22 @@ export async function deleteVehicle(
       context: { vehicleId: id },
     }));
   if (!attachmentsRemoved) return { ok: false, error: VEHICLE_DELETE_ATTACHMENTS_FAILED_MESSAGE };
+
+  const removeVehiclePhoto = (photoUrl: string | null) =>
+    removeOwnedPhotos(supabase, {
+      bucket: VEHICLE_PHOTO_BUCKET,
+      photoUrls: [photoUrl],
+      ownerId: user.id,
+      event: 'vehicle-photo-delete',
+      context: { vehicleId: id },
+    });
+  if (!(await removeVehiclePhoto(vehicle.photo_url))) {
+    return { ok: false, error: VEHICLE_DELETE_PHOTO_FAILED_MESSAGE };
+  }
   const filesRemoved =
-    recount.sessions.some((session) => session.photo_url !== null) || serviceBook.objects.length > 0;
+    recount.sessions.some((session) => session.photo_url !== null) ||
+    serviceBook.objects.length > 0 ||
+    vehicle.photo_url !== null;
 
   // RLS and the user_id check inside the function turn another rider's id, or a
   // vehicle already gone, into null rather than an error.
@@ -450,15 +604,10 @@ export async function deleteVehicle(
     context: { vehicleId: id },
   });
 
-  // The bike's own photo is still removed after its row, and a failure there is
-  // reported rather than undoing a delete that happened.
-  await removeOwnedPhotos(supabase, {
-    bucket: VEHICLE_PHOTO_BUCKET,
-    photoUrls: [deleted.photo_url],
-    ownerId: user.id,
-    event: 'vehicle-photo-delete',
-    context: { vehicleId: id },
-  });
+  const swappedPhotoSwept =
+    deleted.photo_url === vehicle.photo_url || (await removeVehiclePhoto(deleted.photo_url));
+
+  if (!sessionPhotosSwept || !swappedPhotoSwept) return { ok: true, data: { sessionPhotoCleanupFailed: true } };
 
   // The cascade reaches every screen that lists sessions or picks a vehicle.
   revalidatePath('/garage');
@@ -466,5 +615,5 @@ export async function deleteVehicle(
   revalidatePath('/sessions');
   revalidatePath('/sessions/new');
   revalidatePath('/tracks');
-  return { ok: true, data: { sessionPhotoCleanupFailed: !sessionPhotosSwept } };
+  return { ok: true, data: { sessionPhotoCleanupFailed: false } };
 }

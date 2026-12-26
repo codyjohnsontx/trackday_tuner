@@ -28,6 +28,7 @@ export function VehicleForm({ vehicle }: VehicleFormProps) {
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(vehicle?.photo_url ?? null);
+  const [photoRemoved, setPhotoRemoved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -49,7 +50,9 @@ export function VehicleForm({ vehicle }: VehicleFormProps) {
     }
 
     startTransition(async () => {
-      let photoUrl: string | null = vehicle?.photo_url ?? null;
+      // Undefined unless the rider changed the photo, so a page left open while
+      // the photo was replaced elsewhere cannot put the old one back.
+      let photoUrl: string | null | undefined = photoRemoved ? null : undefined;
 
       if (photoFile) {
         const supabase = createClient();
@@ -58,7 +61,9 @@ export function VehicleForm({ vehicle }: VehicleFormProps) {
           setErrorMessage('Not authenticated.');
           return;
         }
-        const path = `${user.id}/${Date.now()}_${photoFile.name}`;
+        // Unique per try: a save that fails removes its own upload, which must
+        // never be the object another save just stored.
+        const path = `${user.id}/${Date.now()}_${crypto.randomUUID()}_${photoFile.name}`;
         const { error: uploadError } = await supabase.storage
           .from('vehicle-photos')
           .upload(path, photoFile, { upsert: true });
@@ -197,6 +202,7 @@ export function VehicleForm({ vehicle }: VehicleFormProps) {
               onClick={() => {
                 setPhotoFile(null);
                 setPhotoPreview(null);
+                setPhotoRemoved(true);
                 if (fileInputRef.current) fileInputRef.current.value = '';
               }}
             >
