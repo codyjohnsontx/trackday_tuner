@@ -191,18 +191,22 @@ export function hasLoggedPressureOrNote(session: Session): boolean {
 }
 
 /**
- * Whether the rider logged anything a setup answer can rest on: a note, a cold
- * tire pressure or a suspension setting. It sets the prompt's `manual` flag and
- * decides whether `evaluateAdvicePolicy` lets an answer read as confident, so a
- * setting missing from this list costs a rider who logged only that setting
- * their confidence. `direction` is absent on purpose: the form stores a default
- * for it on every session. So is hot pressure: no prompt prints it, so no answer
- * can rest on it.
+ * Whether the rider logged anything a setup answer can rest on: a note, a tire
+ * pressure, or a suspension, geometry, alignment, gearing or aero setting. It
+ * sets the prompt's `manual` flag and decides whether `evaluateAdvicePolicy`
+ * lets an answer read as confident, so a setting missing from this list costs a
+ * rider who logged only that setting their confidence. Tire brand and compound
+ * are absent on purpose, and so is suspension `direction`, which the form
+ * stores a default for on every session. Hot pressure counts although no prompt
+ * prints it.
  */
 export function hasManualSessionData(session: Session): boolean {
   const { front, rear } = session.suspension ?? {};
-  const geometry = session.extra_modules?.geometry;
+  const { geometry, drivetrain, aero } = session.extra_modules ?? {};
+  const alignment = session.alignment;
   return hasLoggedPressureOrNote(session) || [
+    session.tires?.front?.hot_pressure,
+    session.tires?.rear?.hot_pressure,
     front?.preload,
     front?.compression,
     front?.rebound,
@@ -213,6 +217,17 @@ export function hasManualSessionData(session: Session): boolean {
     geometry?.sag_rear,
     geometry?.fork_height,
     geometry?.rear_ride_height,
+    alignment?.front_camber,
+    alignment?.rear_camber,
+    alignment?.front_toe,
+    alignment?.rear_toe,
+    alignment?.caster,
+    drivetrain?.front_sprocket,
+    drivetrain?.rear_sprocket,
+    drivetrain?.chain_length,
+    aero?.wing_angle,
+    aero?.splitter_setting,
+    aero?.rake,
   ].some((value) => leafText(value) !== '');
 }
 

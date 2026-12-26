@@ -1152,9 +1152,9 @@ function collectDayPlanSessionIds(
  * no-data rule: setup or notes on the session itself, an outcome recorded on
  * it, or an imported telemetry summary. A subset of the accepted ids.
  *
- * Only data the prompt prints counts. `sessions` are the ones printed in full
- * by `formatSessionBlock`; `similar_sessions` prints pressures and notes but no
- * suspension. A recommendation's `session_id` is where the advice was asked
+ * `sessions` are the ones printed in full by `formatSessionBlock` and get the
+ * full check. `similar_sessions` prints cold pressures and notes but no other
+ * setting, so those are all that count there. A recommendation's `session_id` is where the advice was asked
  * for, not where its outcome was recorded, so it is not here.
  */
 function sessionIdsWithLoggedData(sessions: Session[], context: RaceEngineerContext): string[] {

@@ -262,12 +262,26 @@ describe('the setup jsonb a rider can actually have stored', () => {
     ['rear preload', { suspension: { rear: { preload: '6' } } }],
     ['rear compression', { suspension: { rear: { compression: '12' } } }],
     ['sag', { extra_modules: { geometry: { sag_front: '35' } } }],
+    ['front hot pressure', { tires: { front: { pressure: '', hot_pressure: '34' } } }],
+    ['rear hot pressure', { tires: { rear: { pressure: '', hot_pressure: '32' } } }],
+    ['front camber', { alignment: { front_camber: '-2.5' } }],
+    ['rear camber', { alignment: { rear_camber: '-2.5' } }],
+    ['front toe', { alignment: { front_toe: '-2.5' } }],
+    ['rear toe', { alignment: { rear_toe: '-2.5' } }],
+    ['caster', { alignment: { caster: '-2.5' } }],
+    ['front sprocket', { extra_modules: { drivetrain: { front_sprocket: '15' } } }],
+    ['rear sprocket', { extra_modules: { drivetrain: { rear_sprocket: '15' } } }],
+    ['chain length', { extra_modules: { drivetrain: { chain_length: '15' } } }],
+    ['wing angle', { extra_modules: { aero: { wing_angle: '4' } } }],
+    ['splitter setting', { extra_modules: { aero: { splitter_setting: '4' } } }],
+    ['rake', { extra_modules: { aero: { rake: '4' } } }],
   ])('counts a session whose only logged setting is %s', (_label, partial) => {
     expect(hasManualSessionData({ ...noManualText, ...partial } as unknown as Session)).toBe(true);
   });
 
-  it('does not count a hot pressure, which no prompt prints', () => {
-    const tires = { front: { pressure: '', hot_pressure: '34' }, rear: { pressure: '', hot_pressure: '36' } };
+  it('does not count a tire brand or compound on its own', () => {
+    const end = { brand: 'Pirelli', compound: 'SC1', pressure: '' };
+    const tires = { front: end, rear: end, condition: 'scrubbed' };
     expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
   });
 
