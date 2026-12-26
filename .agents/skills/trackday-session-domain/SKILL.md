@@ -65,9 +65,9 @@ The same shape applies to anything derived rather than given:
   Cresson and one in Angleton). The check is the session lookup over seeded
   circuits only (`findSeededCircuitByName`), runs before the track cap is
   counted, skips a rename that keeps the track's own name, and returns an
-  ordinary error, saving nothing, when the lookup's read failed. The session save needs no such
-  question: it links a typed name to the row it finds and only creates one when
-  it finds none
+  ordinary error, saving nothing, when the lookup's read failed. The session
+  save needs no such question: it links a typed name to the row it finds and
+  only creates one when it finds none
 - **A circuit is an identity, not a spelling.** North American circuits are
   seeded by a migration (20260916001600), not `supabase/seed.sql`, because the
   hosted project only ever receives migrations. Each carries a `slug` and the

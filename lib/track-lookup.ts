@@ -213,9 +213,10 @@ const SCOPE_LOG_LABEL: Record<TrackNameScope, { tracks: string; aliases: string 
  *
  * Which is why reaching the limit is `unproven` and not `absent` for a session.
  * The seeded scope carries on to the aliases instead: its caller can only offer a
- * circuit it found, and a name it cannot finish checking is saved. The rows come
- * back ordered so the same request cannot answer differently twice, and
- * `findTrackByName` still decides on whatever came back.
+ * circuit it found, so a full read that shows none counts as no match. A read that
+ * failed is `unproven` in both. The rows come back ordered so the same request
+ * cannot answer differently twice, and `findTrackByName` still decides on whatever
+ * came back.
  */
 async function lookUpTrackByName(
   supabase: TrackQueryClient,
@@ -449,9 +450,10 @@ export interface TrackNameQuestionCopy {
  * What the track form asks, for a new track or a rename.
  *
  * Written here rather than in the component so the two forms and the alias
- * case are worded in one place and can be read by a test that has no screen. A rename says what happens to the track being renamed,
- * because "use the other one" is otherwise a promise about its sessions that
- * nothing here keeps: they stay where they are.
+ * case are worded in one place and can be read by a test that has no screen. A
+ * rename says what happens to the track being renamed, because "use the other
+ * one" is otherwise a promise about its sessions that nothing here keeps: they
+ * stay where they are.
  */
 export function describeTrackNameQuestion(params: {
   question: TrackNameQuestion;
