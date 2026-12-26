@@ -9,7 +9,7 @@ description: "Use when changing trackday_tuner UI components, styling, design to
 - Use `cn()` from `@/lib/utils` for all class composition — never string concatenation
 - Use `cva` for multi-variant components (Button, Badge, Card)
 - `Select` stays as native `<select>` (mobile-first; Radix Select degrades on touch)
-- Radix primitives in use: `@radix-ui/react-slot` (Button), `@radix-ui/react-toggle-group` (SegmentedControl), `@radix-ui/react-tooltip` (InfoTooltip)
+- Radix primitives in use: `@radix-ui/react-dialog` (Dialog), `@radix-ui/react-slot` (Button), `@radix-ui/react-tooltip` (InfoTooltip)
 - Keep `*.custom.tsx` backup files until visual QA is confirmed, then delete
 
 ## Design Conventions
