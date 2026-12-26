@@ -580,7 +580,7 @@ character pinned beside each other - and the rider-facing walk is
 `tests/unit/negative-magnitude-refused.test.ts`.
 
 **A session with nothing logged is not answered confidently.** With no cold pressure,
-suspension or sag setting and no note (`hasManualSessionData`), and no cited
+suspension, sag or ride height setting and no note (`hasManualSessionData`), and no cited
 session that holds data, `evaluateAdvicePolicy` serves the answer at `low` and
 records `no_session_data`. Citing the blank session itself does not count, and
 neither does the `data_used` the model claims. Only data the prompt prints
