@@ -76,9 +76,13 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
 
   // The question replaces the Save button, so focus follows it: a keyboard or
   // screen reader user lands on the group, hears its title and text, and the
-  // two answers are the next two stops.
+  // two answers are the next two stops. Focus alone scrolls no further than
+  // the viewport's edge, under the floating nav, so the panel is centred above
+  // it. Not `nearest`: that leaves a panel already in the viewport where it is.
   useEffect(() => {
-    if (openQuestion) questionRef.current?.focus();
+    if (!openQuestion) return;
+    questionRef.current?.focus({ preventScroll: true });
+    questionRef.current?.scrollIntoView({ block: 'center' });
   }, [openQuestion]);
 
   useEffect(() => {
@@ -192,7 +196,7 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
           aria-labelledby={questionTitleId}
           aria-describedby={questionBodyId}
           data-testid="track-name-question"
-          className="space-y-3 rounded-row bg-surface-2 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal/80"
+          className="scroll-mb-[calc(6.5rem+env(safe-area-inset-bottom))] space-y-3 rounded-row bg-surface-2 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal/80"
         >
           <div>
             <p id={questionTitleId} className="font-semibold text-signal">

@@ -89,6 +89,18 @@ test.describe('a custom track under a seeded circuit\'s name', () => {
     const box = await target.boundingBox();
     expect(box, 'the answer is on screen').not.toBeNull();
     expect(box!.height).toBeGreaterThanOrEqual(44);
+    // Where the question left the page, with nothing scrolled here: on a phone
+    // the second answer used to open under the floating nav, which took the tap.
+    await expect
+      .poll(
+        () =>
+          target.evaluate((element) => {
+            const { left, top, width, height } = element.getBoundingClientRect();
+            return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+          }),
+        { message: 'a tap at the middle of the answer reaches it', timeout: 5_000 },
+      )
+      .toBe(true);
   }
 
   test('offers the seeded circuit before anything is saved, and using it adds nothing', async ({ page }) => {
@@ -235,6 +247,8 @@ test.describe('a custom track under a seeded circuit\'s name', () => {
     await expect(offer).toHaveAccessibleName('Road America is already in the track list');
     await expect(offer).toContainText('your track keeps the name it has now');
     await expect(offer).toContainText('Sessions already on your track stay on it either way.');
+    await expectTouchTarget(offer.getByRole('link', { name: 'Use Road America' }));
+    await expectTouchTarget(offer.getByRole('button', { name: 'Different place, rename mine anyway' }));
     expect((await ownTracks()).map((row) => row.name)).toEqual(['PW Local Loop']);
 
     await offer.getByRole('button', { name: 'Different place, rename mine anyway' }).click();
