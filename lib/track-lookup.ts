@@ -1,7 +1,8 @@
 /**
  * The one track-name resolver: what a picked id, a typed circuit name or an
  * alias means, which of two same-named rows wins, which tracks are the rider's
- * own, and whether they may add another.
+ * own, whether they may add another, and whether the name they are giving one
+ * is a seeded circuit's already.
  *
  * Each of those rules used to be written more than once - own-track-first three
  * ways, the id/name/alias order twice in the session form alone, the
@@ -163,6 +164,30 @@ export type VisibleTrackLookup =
   | { status: 'unproven'; log: string; detail: Record<string, unknown> };
 
 /**
+ * Which tracks a database name lookup reads.
+ *
+ * `visible` is the set a session resolves against: the seeded circuits plus the
+ * rider's own, own first. `seeded` is the circuits the app ships and nothing of
+ * the rider's - the question the Tracks page asks before it saves a custom track
+ * under a name one of them already answers to.
+ */
+type TrackNameScope = 'visible' | 'seeded';
+
+/** What a lookup answers with; `location` only in the scope whose caller shows it. */
+type FoundTrack = { id: string; name: string; location?: string | null };
+
+type TrackRowLookup =
+  | { status: 'found'; track: FoundTrack }
+  | { status: 'absent' }
+  | { status: 'unproven'; log: string; detail: Record<string, unknown> };
+
+/** What each scope calls itself in a log line, so a failed read names who asked. */
+const SCOPE_LOG_LABEL: Record<TrackNameScope, { tracks: string; aliases: string }> = {
+  visible: { tracks: '[sessions] visible tracks lookup', aliases: '[sessions] track alias lookup' },
+  seeded: { tracks: '[tracks] seeded circuit lookup', aliases: '[tracks] seeded circuit alias lookup' },
+};
+
+/**
  * The saved track a typed name means, looked for in the database rather than read
  * whole and folded here - the name and then the alias steps of the order above.
  *
@@ -178,24 +203,24 @@ export type VisibleTrackLookup =
  * back ordered so the same request cannot answer differently twice, and
  * `findTrackByName` still decides on whatever came back.
  */
-export async function findVisibleTrackByName(
+async function lookUpTrackByName(
   supabase: TrackQueryClient,
   userId: string,
   typed: string,
-): Promise<VisibleTrackLookup> {
+  scope: TrackNameScope,
+): Promise<TrackRowLookup> {
   const exact = trackNameExactPattern(typed);
   const wildcard = trackNameSearchPattern(typed);
   const patterns = wildcard === exact ? [exact] : [exact, wildcard];
-  let outranked: { id: string; name: string } | null = null;
+  const label = SCOPE_LOG_LABEL[scope].tracks;
+  let outranked: FoundTrack | null = null;
 
   for (const pattern of patterns) {
-    const { data, error } = await orderOwnTracksFirst(
-      supabase
-        .from('tracks')
-        .select('id, name, is_seeded')
-        .or(visibleTracksFilter(userId))
-        .ilike('name', pattern),
-    )
+    const scoped =
+      scope === 'seeded'
+        ? supabase.from('tracks').select('id, name, location, is_seeded').eq('is_seeded', true)
+        : supabase.from('tracks').select('id, name, is_seeded').or(visibleTracksFilter(userId));
+    const { data, error } = await orderOwnTracksFirst(scoped.ilike('name', pattern))
       .order('name', { ascending: true })
       .order('id', { ascending: true })
       .limit(TRACK_NAME_MATCH_LIMIT);
@@ -203,24 +228,25 @@ export async function findVisibleTrackByName(
     if (error) {
       return {
         status: 'unproven',
-        log: '[sessions] visible tracks lookup failed',
+        log: `${label} failed`,
         detail: { userId, error: error.message },
       };
     }
 
-    const rows = (data ?? []) as { id: string; name: string; is_seeded: boolean }[];
+    const rows = (data ?? []) as (FoundTrack & { is_seeded: boolean })[];
     const matched = findTrackByName(typed, rows);
-    if (matched && outranksEveryOtherTrack(matched)) {
-      return { status: 'found', track: { id: matched.id, name: matched.name } };
+    // Among seeded circuits alone nothing outranks anything, so the first match is the answer.
+    if (matched && (scope === 'seeded' || outranksEveryOtherTrack(matched))) {
+      return { status: 'found', track: matched };
     }
     // A match a later, wider pattern could still outrank: keep the first one and
     // look on.
-    if (matched) outranked ??= { id: matched.id, name: matched.name };
+    if (matched) outranked ??= matched;
 
     if (rows.length >= TRACK_NAME_MATCH_LIMIT) {
       return {
         status: 'unproven',
-        log: '[sessions] visible tracks lookup truncated',
+        log: `${label} truncated`,
         detail: { userId, trackName: typed, pattern, limit: TRACK_NAME_MATCH_LIMIT },
       };
     }
@@ -229,7 +255,7 @@ export async function findVisibleTrackByName(
   if (outranked) return { status: 'found', track: outranked };
 
   // Only now the other names the circuit is known by - see the resolution order.
-  return findVisibleTrackByAlias(supabase, userId, typed);
+  return lookUpTrackByAlias(supabase, userId, typed, scope);
 }
 
 /**
@@ -242,19 +268,21 @@ export async function findVisibleTrackByName(
  * has. The alias table is small today, and a bound that is never reached is
  * exactly the kind that is quietly wrong later.
  */
-async function findVisibleTrackByAlias(
+async function lookUpTrackByAlias(
   supabase: TrackQueryClient,
   userId: string,
   typed: string,
-): Promise<VisibleTrackLookup> {
+  scope: TrackNameScope,
+): Promise<TrackRowLookup> {
   const exact = trackNameExactPattern(typed);
   const wildcard = trackNameSearchPattern(typed);
   const patterns = wildcard === exact ? [exact] : [exact, wildcard];
+  const label = SCOPE_LOG_LABEL[scope].aliases;
 
   for (const pattern of patterns) {
     const { data, error } = await supabase
       .from('track_aliases')
-      .select('alias, tracks!inner(id, name)')
+      .select(scope === 'seeded' ? 'alias, tracks!inner(id, name, location, is_seeded)' : 'alias, tracks!inner(id, name)')
       .ilike('alias', pattern)
       .order('alias', { ascending: true })
       .limit(TRACK_NAME_MATCH_LIMIT);
@@ -262,30 +290,198 @@ async function findVisibleTrackByAlias(
     if (error) {
       return {
         status: 'unproven',
-        log: '[sessions] track alias lookup failed',
+        log: `${label} failed`,
         detail: { userId, error: error.message },
       };
     }
 
-    const rows = (data ?? []) as { alias: string; tracks: { id: string; name: string } }[];
+    const rows = (data ?? []) as unknown as { alias: string; tracks: FoundTrack & { is_seeded?: boolean } }[];
     // Folded on `alias`, then answered with the TRACK's own name - the alias is
-    // how the rider found the circuit, not what the circuit is called.
+    // how the rider found the circuit, not what the circuit is called. Aliases
+    // are curated for seeded circuits only; the seeded scope still reads the
+    // flag rather than assume no other kind of row can ever carry one.
     const matched = findSavedTrackByName(
       typed,
-      rows.map((row) => ({ name: row.alias, track: row.tracks })),
+      rows
+        .filter((row) => scope !== 'seeded' || row.tracks.is_seeded === true)
+        .map((row) => ({ name: row.alias, track: row.tracks })),
     );
     if (matched) return { status: 'found', track: matched.track };
 
     if (rows.length >= TRACK_NAME_MATCH_LIMIT) {
       return {
         status: 'unproven',
-        log: '[sessions] track alias lookup truncated',
+        log: `${label} truncated`,
         detail: { userId, trackName: typed, pattern, limit: TRACK_NAME_MATCH_LIMIT },
       };
     }
   }
 
   return { status: 'absent' };
+}
+
+/** The saved track a typed name means among the tracks the rider can see - see `lookUpTrackByName`. */
+export async function findVisibleTrackByName(
+  supabase: TrackQueryClient,
+  userId: string,
+  typed: string,
+): Promise<VisibleTrackLookup> {
+  const lookup = await lookUpTrackByName(supabase, userId, typed, 'visible');
+  if (lookup.status !== 'found') return lookup;
+  return { status: 'found', track: { id: lookup.track.id, name: lookup.track.name } };
+}
+
+// ---------------------------------------------------------------------------
+// A custom track under a seeded circuit's name.
+//
+// The Tracks page saved whatever name it was handed, so a rider could add or
+// rename a track of their own onto a circuit the app already ships and end up
+// with two rows for one place. The session path cannot do that - it links a
+// typed name to the row it finds and only creates one when it finds none - so
+// this is the question for the two writes that name a custom track directly.
+//
+// It is a question and not a refusal: the same name can be a different place
+// (MotorSport Ranch is in Cresson, Texas, and a rider's may be in Angleton), so
+// the rider is shown the circuit, with its location, and decides.
+// ---------------------------------------------------------------------------
+
+/** A seeded circuit, with what a rider needs to tell it from a place of their own. */
+export type KnownCircuit = { id: string; name: string; location: string | null };
+
+/** What the seeded-circuit check found, including the case where it cannot say. */
+export type KnownCircuitLookup =
+  | { status: 'found'; circuit: KnownCircuit }
+  | { status: 'absent' }
+  | { status: 'unproven'; log: string; detail: Record<string, unknown> };
+
+/**
+ * The seeded circuit a typed name already means, by name and then by alias.
+ *
+ * The same lookup a session save runs (`findVisibleTrackByName`), over the
+ * seeded circuits alone: the rider's own tracks are left out because a second
+ * track of their own under one name is not what this asks about.
+ */
+export async function findSeededCircuitByName(
+  supabase: TrackQueryClient,
+  userId: string,
+  typed: string,
+): Promise<KnownCircuitLookup> {
+  const lookup = await lookUpTrackByName(supabase, userId, typed, 'seeded');
+  if (lookup.status !== 'found') return lookup;
+  const { id, name, location } = lookup.track;
+  return { status: 'found', circuit: { id, name, location: location?.trim() || null } };
+}
+
+/**
+ * What a save of a custom track's name is waiting on the rider for.
+ *
+ * `known_circuit`: the name is one a seeded circuit answers to. `unchecked`: the
+ * lookup could not say either way, and saving on an open question is how the
+ * second row gets made, so the rider is asked rather than the check skipped.
+ */
+export type TrackNameQuestion = { kind: 'known_circuit'; circuit: KnownCircuit } | { kind: 'unchecked' };
+
+/**
+ * Whether saving a custom track under `name` has to ask the rider first.
+ *
+ * `currentName` is the name the track already has when this is a rename: a save
+ * that leaves the name the same circuit-name it was is not a new claim on that
+ * name, so editing the location of a track that already shares one asks nothing.
+ */
+export async function askBeforeSavingTrackName(
+  supabase: TrackQueryClient,
+  userId: string,
+  name: string,
+  currentName?: string | null,
+): Promise<TrackNameQuestion | null> {
+  if (currentName != null && trackNameKey(currentName) === trackNameKey(name)) return null;
+
+  const lookup = await findSeededCircuitByName(supabase, userId, name);
+  if (lookup.status === 'absent') return null;
+  if (lookup.status === 'found') return { kind: 'known_circuit', circuit: lookup.circuit };
+
+  console.error(lookup.log, lookup.detail);
+  return { kind: 'unchecked' };
+}
+
+/** A circuit with its location, as one phrase: "Road America (Plymouth, Wisconsin)". */
+export function describeKnownCircuit(circuit: { name: string; location: string | null }): string {
+  return circuit.location ? `${circuit.name} (${circuit.location})` : circuit.name;
+}
+
+/** Whether the rider reached the circuit by one of its other names rather than its own. */
+function typedAnAlias(typed: string, circuit: { name: string }): boolean {
+  return trackNameKey(typed) !== trackNameKey(circuit.name);
+}
+
+/**
+ * The sentence a save returns alongside a question, for a caller that shows
+ * only the error text. It has to stand on its own: nothing was saved, and why.
+ */
+export function trackNameQuestionMessage(question: TrackNameQuestion, typed: string): string {
+  if (question.kind === 'unchecked') {
+    return 'Not saved yet: the track list could not be checked for a circuit with this name.';
+  }
+  const known = describeKnownCircuit(question.circuit);
+  return typedAnAlias(typed, question.circuit)
+    ? `Not saved yet: "${typed.trim()}" is another name for ${known}, which is already in the track list.`
+    : `Not saved yet: ${known} is already in the track list.`;
+}
+
+/** The words of the question as the track form shows it. */
+export interface TrackNameQuestionCopy {
+  title: string;
+  body: string;
+  /**
+   * The answer that saves nothing new: use the known circuit, or check again.
+   * `href` is where the known circuit lives; without one the answer is a retry.
+   */
+  primary: { label: string; href: string | null };
+  /** The answer that saves what the rider typed, once, without asking again. */
+  keepMine: string;
+}
+
+/**
+ * What the track form asks, for a new track or a rename.
+ *
+ * Written here rather than in the component so the two forms, the two kinds of
+ * question and the alias case are worded in one place and can be read by a test
+ * that has no screen. A rename says what happens to the track being renamed,
+ * because "use the other one" is otherwise a promise about its sessions that
+ * nothing here keeps: they stay where they are.
+ */
+export function describeTrackNameQuestion(params: {
+  question: TrackNameQuestion;
+  typed: string;
+  isRename: boolean;
+}): TrackNameQuestionCopy {
+  const { question, isRename } = params;
+  const typed = params.typed.trim();
+
+  if (question.kind === 'unchecked') {
+    return {
+      title: 'This name could not be checked',
+      body: 'The track list could not be checked for a circuit with this name, so nothing is saved yet.',
+      primary: { label: 'Check again', href: null },
+      keepMine: isRename ? 'Rename mine anyway' : 'Add mine anyway',
+    };
+  }
+
+  const { circuit } = question;
+  const known = describeKnownCircuit(circuit);
+  const what = typedAnAlias(typed, circuit)
+    ? `"${typed}" is another name for ${known}, a circuit the app already has.`
+    : `${known} is a circuit the app already has.`;
+  const choice = isRename
+    ? 'Use it and your track keeps the name it has now, or rename yours if it is a different place. Sessions already on your track stay on it either way.'
+    : 'Use it, or add yours if it is a different place.';
+
+  return {
+    title: `${circuit.name} is already in the track list`,
+    body: `${what} ${choice}`,
+    primary: { label: `Use ${circuit.name}`, href: `/tracks/${circuit.id}` },
+    keepMine: isRename ? 'Different place, rename mine anyway' : 'Different place, add mine anyway',
+  };
 }
 
 // ---------------------------------------------------------------------------

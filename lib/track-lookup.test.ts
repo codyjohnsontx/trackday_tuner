@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { getFreePlanLimit } from '@/lib/plans';
 import {
   CUSTOM_TRACK_LABEL,
+  askBeforeSavingTrackName,
+  describeTrackNameQuestion,
+  findSeededCircuitByName,
   findTrackByName,
   findVisibleTrackByName,
   isAtCustomTrackCap,
@@ -9,18 +12,20 @@ import {
   isCustomTrack,
   resolveTrackInDirectory,
 } from '@/lib/track-lookup';
+import { TRACK_NAME_MATCH_LIMIT } from '@/lib/session-track';
 import { createTrackNameQuery, likeExpression } from '@/tests/unit/helpers/track-name-query';
 
 const USER_ID = 'user-1';
 const CAP = getFreePlanLimit('tracks');
 
-type Row = { id: string; name: string; is_seeded: boolean };
+type Row = { id: string; name: string; is_seeded: boolean; location?: string | null };
+type AliasRow = { alias: string; tracks: { id: string; name: string; location?: string | null; is_seeded?: boolean } };
 
 const seeded = (id: string, name: string): Row => ({ id, name, is_seeded: true });
 const own = (id: string, name: string): Row => ({ id, name, is_seeded: false });
 
 /** A `track_aliases` read that applies the `ilike` it is handed, as the database does. */
-function createAliasQuery(rows: { alias: string; tracks: { id: string; name: string } }[]) {
+function createAliasQuery(rows: AliasRow[]) {
   let matched = rows;
   const query: Record<string, unknown> = {};
   query.select = vi.fn(() => query);
@@ -36,7 +41,7 @@ function createAliasQuery(rows: { alias: string; tracks: { id: string; name: str
   return query;
 }
 
-function fakeClient(tracks: Row[], aliases: { alias: string; tracks: { id: string; name: string } }[] = []) {
+function fakeClient(tracks: Row[], aliases: AliasRow[] = []) {
   const from = vi.fn((table: string) => (table === 'tracks' ? createTrackNameQuery(tracks) : createAliasQuery(aliases)));
   return { client: { from } as never, from };
 }
@@ -149,6 +154,154 @@ describe('id, then name, then alias', () => {
       track: { id: 'vir', name: 'Virginia International Raceway' },
     });
     expect(missing.from).toHaveBeenCalledWith('track_aliases');
+  });
+});
+
+describe('a custom track under a seeded circuit\'s name', () => {
+  const roadAmerica: Row = { id: 'road-america', name: 'Road America', is_seeded: true, location: 'Plymouth, Wisconsin' };
+  const cota: Row = { id: 'cota', name: 'Circuit of the Americas', is_seeded: true, location: 'Austin, Texas' };
+  const cotaAlias: AliasRow = { alias: 'COTA', tracks: { ...cota } };
+
+  it('finds the seeded circuit a name means, with its location, whatever the spelling', async () => {
+    for (const typed of ['Road America', '  road   america ', 'ROAD AMERICA']) {
+      const { client } = fakeClient([roadAmerica, cota]);
+      await expect(findSeededCircuitByName(client, USER_ID, typed)).resolves.toEqual({
+        status: 'found',
+        circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' },
+      });
+    }
+  });
+
+  it('finds it by one of its other names, and answers with the circuit\'s own name', async () => {
+    const { client, from } = fakeClient([roadAmerica, cota], [cotaAlias]);
+
+    await expect(findSeededCircuitByName(client, USER_ID, 'cota')).resolves.toEqual({
+      status: 'found',
+      circuit: { id: 'cota', name: 'Circuit of the Americas', location: 'Austin, Texas' },
+    });
+    expect(from).toHaveBeenCalledWith('track_aliases');
+  });
+
+  it('answers absent for a name no seeded circuit has, including one with a layout added', async () => {
+    const { client } = fakeClient([roadAmerica, cota], [cotaAlias]);
+
+    await expect(findSeededCircuitByName(client, USER_ID, 'Angleton Kart Track')).resolves.toEqual({ status: 'absent' });
+    await expect(findSeededCircuitByName(client, USER_ID, 'Road America Carousel')).resolves.toEqual({ status: 'absent' });
+    await expect(findSeededCircuitByName(client, USER_ID, 'Road Atlanta')).resolves.toEqual({ status: 'absent' });
+  });
+
+  it('looks at seeded circuits only, so a track of the rider\'s own with that name is not the answer', async () => {
+    const mine = own('mine', 'Road America');
+
+    await expect(findSeededCircuitByName(fakeClient([mine]).client, USER_ID, 'Road America')).resolves.toEqual({
+      status: 'absent',
+    });
+    await expect(findSeededCircuitByName(fakeClient([mine, roadAmerica]).client, USER_ID, 'Road America')).resolves.toMatchObject({
+      status: 'found',
+      circuit: { id: 'road-america' },
+    });
+  });
+
+  it('does not take an alias that hangs off anything but a seeded circuit', async () => {
+    const { client } = fakeClient([], [{ alias: 'COTA', tracks: { id: 'not-seeded', name: 'Somebody\'s COTA', is_seeded: false } }]);
+
+    await expect(findSeededCircuitByName(client, USER_ID, 'cota')).resolves.toEqual({ status: 'absent' });
+  });
+
+  it('cannot say when the read fails or comes back full', async () => {
+    const failing = {
+      from: vi.fn(() => {
+        const query: Record<string, unknown> = {};
+        for (const method of ['select', 'eq', 'ilike', 'order', 'limit']) query[method] = vi.fn(() => query);
+        query.then = (onFulfilled: (value: unknown) => unknown) =>
+          Promise.resolve({ data: null, error: { message: 'connection reset' } }).then(onFulfilled);
+        return query;
+      }),
+    } as never;
+    await expect(findSeededCircuitByName(failing, USER_ID, 'Road America')).resolves.toMatchObject({
+      status: 'unproven',
+      log: '[tracks] seeded circuit lookup failed',
+    });
+
+    // A one-letter name: the exact pattern misses and the wide one matches every circuit.
+    const many = Array.from({ length: TRACK_NAME_MATCH_LIMIT }, (_, index) => seeded(`s-${index}`, `Raceway ${index}`));
+    await expect(findSeededCircuitByName(fakeClient(many).client, USER_ID, 'a')).resolves.toMatchObject({
+      status: 'unproven',
+      log: '[tracks] seeded circuit lookup truncated',
+    });
+  });
+
+  it('asks before a new track or a rename takes a seeded circuit\'s name', async () => {
+    const expected = {
+      kind: 'known_circuit',
+      circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' },
+    };
+
+    await expect(askBeforeSavingTrackName(fakeClient([roadAmerica]).client, USER_ID, 'road america')).resolves.toEqual(expected);
+    await expect(
+      askBeforeSavingTrackName(fakeClient([roadAmerica]).client, USER_ID, 'Road America', 'My Local Track'),
+    ).resolves.toEqual(expected);
+    await expect(askBeforeSavingTrackName(fakeClient([roadAmerica]).client, USER_ID, 'My Local Track')).resolves.toBeNull();
+  });
+
+  it('asks nothing of a rename that keeps the name the track already has', async () => {
+    const { client, from } = fakeClient([roadAmerica]);
+
+    await expect(askBeforeSavingTrackName(client, USER_ID, 'Road America', 'Road America')).resolves.toBeNull();
+    await expect(askBeforeSavingTrackName(client, USER_ID, ' road  AMERICA ', 'Road America')).resolves.toBeNull();
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('asks rather than saves when the check could not be made', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const many = Array.from({ length: TRACK_NAME_MATCH_LIMIT }, (_, index) => seeded(`s-${index}`, `Raceway ${index}`));
+
+    await expect(askBeforeSavingTrackName(fakeClient(many).client, USER_ID, 'a')).resolves.toEqual({ kind: 'unchecked' });
+    expect(errorSpy).toHaveBeenCalledWith('[tracks] seeded circuit lookup truncated', expect.objectContaining({ trackName: 'a' }));
+    errorSpy.mockRestore();
+  });
+
+  it('words the question for a new track, naming the circuit and where it is', () => {
+    const question = { kind: 'known_circuit', circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
+
+    expect(describeTrackNameQuestion({ question, typed: 'road america', isRename: false })).toEqual({
+      title: 'Road America is already in the track list',
+      body: 'Road America (Plymouth, Wisconsin) is a circuit the app already has. Use it, or add yours if it is a different place.',
+      primary: { label: 'Use Road America', href: '/tracks/road-america' },
+      keepMine: 'Different place, add mine anyway',
+    });
+  });
+
+  it('says which circuit a typed alias means, and leaves out a location it does not have', () => {
+    const question = { kind: 'known_circuit', circuit: { id: 'cota', name: 'Circuit of the Americas', location: null } } as const;
+    const copy = describeTrackNameQuestion({ question, typed: ' COTA ', isRename: false });
+
+    expect(copy.title).toBe('Circuit of the Americas is already in the track list');
+    expect(copy.body).toBe(
+      '"COTA" is another name for Circuit of the Americas, a circuit the app already has. Use it, or add yours if it is a different place.',
+    );
+    expect(copy.primary.label).toBe('Use Circuit of the Americas');
+  });
+
+  it('tells a rider renaming a track what happens to it either way', () => {
+    const question = { kind: 'known_circuit', circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
+    const copy = describeTrackNameQuestion({ question, typed: 'Road America', isRename: true });
+
+    expect(copy.body).toContain('your track keeps the name it has now');
+    expect(copy.body).toContain('Sessions already on your track stay on it either way.');
+    expect(copy.keepMine).toBe('Different place, rename mine anyway');
+  });
+
+  it('offers a retry, not a circuit, when the name could not be checked', () => {
+    expect(describeTrackNameQuestion({ question: { kind: 'unchecked' }, typed: 'a', isRename: false })).toEqual({
+      title: 'This name could not be checked',
+      body: 'The track list could not be checked for a circuit with this name, so nothing is saved yet.',
+      primary: { label: 'Check again', href: null },
+      keepMine: 'Add mine anyway',
+    });
+    expect(describeTrackNameQuestion({ question: { kind: 'unchecked' }, typed: 'a', isRename: true }).keepMine).toBe(
+      'Rename mine anyway',
+    );
   });
 });
 

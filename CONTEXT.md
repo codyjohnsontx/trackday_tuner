@@ -50,7 +50,10 @@ seeded track and a custom track are the same venue, the seeded one wins. *Not
 yet built: see Your older entry.*
 
 **Custom track** - A venue a rider types because it is not seeded. It is a
-fallback and counts against the free plan's track limit. Deleting one that has
+fallback and counts against the free plan's track limit. Adding one, or renaming
+one, under a name or alias a seeded track answers to asks first: use the seeded
+track, or say it is a different place and keep the name
+(`askBeforeSavingTrackName` in `lib/track-lookup.ts`). Deleting one that has
 sessions offers to move them to another track, suggesting the seeded circuit when
 one exists; with nowhere sensible, the sessions are unlinked and the rider is
 told exactly what is lost, including the Race Engineer's learned memory for that

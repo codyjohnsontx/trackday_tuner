@@ -56,6 +56,18 @@ The same shape applies to anything derived rather than given:
   (`lib/session-track.ts`) is the one rule both read, worked out from the tracks
   and cap it is handed rather than from anything stored at save time. On the form
   that is a prediction as of page load, since Save counts again
+- **A custom track under a seeded circuit's name is asked about, not refused.**
+  `createTrack` and `updateTrack` (`lib/actions/tracks.ts`) run
+  `askBeforeSavingTrackName` before they write: a name or alias a seeded circuit
+  answers to comes back as a failed result carrying a `question`, and nothing is
+  saved until the rider answers it on the track form - use the seeded circuit, or
+  `addAnyway: true` for a different place with the same name (MotorSport Ranch in
+  Cresson and one in Angleton). The check is the session lookup over seeded
+  circuits only (`findSeededCircuitByName`), runs before the track cap is
+  counted, skips a rename that keeps the track's own name, and asks rather than
+  saves when the lookup could not answer. The session save needs no such
+  question: it links a typed name to the row it finds and only creates one when
+  it finds none
 - **A circuit is an identity, not a spelling.** North American circuits are
   seeded by a migration (20260916001600), not `supabase/seed.sql`, because the
   hosted project only ever receives migrations. Each carries a `slug` and the
