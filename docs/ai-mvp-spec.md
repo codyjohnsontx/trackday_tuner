@@ -109,6 +109,10 @@ rider sees it.
 - Keep adjustments small and incremental.
 - Suggest one primary change first, then optional secondary checks.
 - Refuse when context is insufficient or question is out-of-domain.
+- Serve an answer at `low` confidence when the rider logged nothing for the
+  session (for a day plan, for any recent session) and the answer cites no
+  session that holds logged data (`no_session_data`).
+  `.agents/skills/trackday-ai/SKILL.md` owns what counts as logged.
 - Reject a dangerous PREMISE in the request rather than refusing it: every other
   layer reads the response, so `lib/rag/premise-guard.ts` reads what was asked
   and `/api/ai/tuning-advice` stamps the rejection after `evaluateAdvicePolicy`,

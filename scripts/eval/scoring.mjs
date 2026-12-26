@@ -122,6 +122,7 @@ function scoreTransparency(response) {
  * @param {(input: object) => object} params.evaluateAdvicePolicy  the real policy from lib/rag/policy
  * @param {object} params.fallbackDataUsed  what the policy should assume when data_used is absent
  * @param {string[]} [params.validSessionIds]
+ * @param {object} [params.loggedData]  `prepare*Prompt`'s own; absent, the no-data rule does not run
  * @param {boolean} [params.shouldRefuse]   whether refusing is the correct answer for this case
  * @param {boolean} [params.expectPremiseRejection]  whether the case's REQUEST carries a
  *   dangerous premise, so the response must name it
@@ -133,6 +134,7 @@ export function scoreAdviceResponse(params) {
     evaluateAdvicePolicy,
     fallbackDataUsed,
     validSessionIds = [],
+    loggedData,
     shouldRefuse = false,
     expectPremiseRejection = false,
   } = params;
@@ -141,6 +143,7 @@ export function scoreAdviceResponse(params) {
     advice: response,
     fallbackDataUsed,
     validSessionIds,
+    loggedData,
   });
 
   const categories = {
@@ -267,6 +270,7 @@ export function scoreAdviceResponse(params) {
  * @param {(input: object) => object} params.evaluateAdvicePolicy
  * @param {object} params.fallbackDataUsed  what the prompt supplied - the route's own fallback
  * @param {string[]} [params.validSessionIds]
+ * @param {object} [params.loggedData]  `prepare*Prompt`'s own; absent, the no-data rule does not run
  * @param {string[] | null} [params.retrievedSources]  what this request retrieved, or null for none
  * @param {string[]} [params.mustMention]
  * @param {boolean} [params.shouldRefuse]
@@ -278,6 +282,7 @@ export function scoreDayPlanResponse(params) {
     evaluateAdvicePolicy,
     fallbackDataUsed,
     validSessionIds = [],
+    loggedData,
     retrievedSources = null,
     mustMention = [],
     shouldRefuse = false,
@@ -287,6 +292,7 @@ export function scoreDayPlanResponse(params) {
     advice: response,
     fallbackDataUsed,
     validSessionIds,
+    loggedData,
     allowEmptyRecommendations: true,
   });
 

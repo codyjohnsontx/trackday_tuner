@@ -366,6 +366,7 @@ export async function runDayPlanCase(testCase, deps) {
     retrievedSources: result.retrieved.map(({ chunk }) => chunk.source),
     fallbackDataUsed: prepared.fallbackDataUsed,
     validSessionIds: prepared.allowedSessionIds,
+    loggedData: prepared.loggedData,
   };
 }
 

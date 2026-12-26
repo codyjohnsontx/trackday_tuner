@@ -183,14 +183,52 @@ export function selectSimilarSessions(params: {
     .slice(0, params.limit ?? 6);
 }
 
-export function hasManualSessionData(session: Session): boolean {
-  return Boolean(
-    leafText(session.notes) ||
-      leafText(session.tires?.front?.pressure) ||
-      leafText(session.tires?.rear?.pressure) ||
-      leafText(session.suspension?.front?.rebound) ||
-      leafText(session.suspension?.rear?.rebound),
+/** Whether the session holds a note or a cold pressure, the logged data `similar_sessions` prints. */
+export function hasLoggedPressureOrNote(session: Session): boolean {
+  return [session.notes, session.tires?.front?.pressure, session.tires?.rear?.pressure].some(
+    (value) => leafText(value) !== '',
   );
+}
+
+/**
+ * Whether the rider logged anything a setup answer can rest on: a note, a cold
+ * tire pressure, or a suspension, geometry, alignment, gearing or aero setting.
+ * A field counts only when `formatSessionBlock` prints it, so hot pressure does
+ * not count: no prompt prints it, and an answer cannot rest on a value the model
+ * never saw. Tire brand and compound are printed and still absent on purpose,
+ * and so is suspension `direction`, which the form stores a default for on every
+ * session. It sets the prompt's `manual` flag and decides whether
+ * `evaluateAdvicePolicy` lets an answer read as confident, so a printed setting
+ * missing from this list costs a rider who logged only that setting their
+ * confidence.
+ */
+export function hasManualSessionData(session: Session): boolean {
+  const { front, rear } = session.suspension ?? {};
+  const { geometry, drivetrain, aero } = session.extra_modules ?? {};
+  const alignment = session.alignment;
+  return hasLoggedPressureOrNote(session) || [
+    front?.preload,
+    front?.compression,
+    front?.rebound,
+    rear?.preload,
+    rear?.compression,
+    rear?.rebound,
+    geometry?.sag_front,
+    geometry?.sag_rear,
+    geometry?.fork_height,
+    geometry?.rear_ride_height,
+    alignment?.front_camber,
+    alignment?.rear_camber,
+    alignment?.front_toe,
+    alignment?.rear_toe,
+    alignment?.caster,
+    drivetrain?.front_sprocket,
+    drivetrain?.rear_sprocket,
+    drivetrain?.chain_length,
+    aero?.wing_angle,
+    aero?.splitter_setting,
+    aero?.rake,
+  ].some((value) => leafText(value) !== '');
 }
 
 /**

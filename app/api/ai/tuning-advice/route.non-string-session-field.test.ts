@@ -11,7 +11,7 @@
  * session and a legitimate question got an error instead of advice, with no way
  * to tell what about their session was wrong.
  *
- * `lib/rag/race-engineer-context.ts` reads four of those leaves too, one module
+ * `lib/rag/race-engineer-context.ts` reads those leaves too, one module
  * EARLIER in the same request, so the route reaches `hasManualSessionData` and
  * `selectSimilarSessions` before it ever reaches `formatValue`.
  *
@@ -20,8 +20,8 @@
  * the policy; only Supabase, the embedding call and the model call are stubbed.
  * That is the whole point of this file: stub any of those and the harness stops
  * being able to see the crash it was written for. It was stubbing the context
- * loader and storing the number on `preload`, the one suspension leaf
- * `hasManualSessionData` does not read, so it reported green over a defect that
+ * loader and storing the number on `preload`, a leaf `hasManualSessionData` did
+ * not read at the time, so it reported green over a defect that
  * still 500'd every request carrying a number in `rebound` or `pressure`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,11 +76,10 @@ const SOURCE = 'docs/knowledge-base/tires/pressure-basics.md';
 const QUESTION = 'Front pushes on entry after I raised pressure 1 psi. What next?';
 
 /**
- * The rider's saved session, carrying the JSON number 5 on each of the three
- * leaves that reach a different reader: `suspension.front.preload` is the
- * prompt builder's, `suspension.front.rebound` is `hasManualSessionData`'s, and
- * `tires.front.pressure` is both `hasManualSessionData`'s and
- * `selectSimilarSessions`'s. The TypeScript type says `string`; the column says
+ * The rider's saved session, carrying a JSON number on
+ * `suspension.front.preload`, `suspension.front.rebound` and
+ * `tires.front.pressure`. The prompt builder and `hasManualSessionData` read all
+ * three, and `selectSimilarSessions` reads the pressure. The TypeScript type says `string`; the column says
  * `jsonb`, and the column is what the row actually obeys.
  *
  * `notes` is deliberately empty. `hasManualSessionData` is an `||` chain that

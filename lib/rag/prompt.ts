@@ -11,6 +11,7 @@ import {
   type RiderTextField,
   type SkippableSource,
 } from '@/lib/rag/domain-guard';
+import type { LoggedSessionData } from '@/lib/rag/policy';
 import {
   DISCLAIMER_NOTE,
   ONE_CHANGE_NOTE,
@@ -21,6 +22,7 @@ import {
   buildDayTrend,
   dayPlanNoHistoryTrend,
   hasDegradedContextPrefix,
+  hasLoggedPressureOrNote,
   hasManualSessionData,
   withDegradedContextPrefix,
   type RaceEngineerContext,
@@ -1146,6 +1148,27 @@ function collectDayPlanSessionIds(
 }
 
 /**
+ * The printed sessions that hold something the rider logged, for the policy's
+ * no-data rule: setup or notes on the session itself, or an outcome recorded on
+ * it. A subset of the accepted ids.
+ *
+ * `sessions` are the ones printed in full by `formatSessionBlock` and get the
+ * full check. `similar_sessions` prints cold pressures and notes but no other
+ * setting, so those are all that count there. A recommendation's `session_id` is where the advice was asked
+ * for, not where its outcome was recorded, so it is not here.
+ */
+function sessionIdsWithLoggedData(sessions: Session[], context: RaceEngineerContext): string[] {
+  return uniqueIds([
+    ...sessions.filter(hasManualSessionData).map((session) => session.id),
+    ...context.similarSessions
+      .filter((item) => hasLoggedPressureOrNote(item.session))
+      .map((item) => item.session.id),
+    ...context.recentFeedback.map((item) => item.session_id),
+    ...context.recentRecommendations.map((item) => item.outcome_session_id),
+  ]);
+}
+
+/**
  * Remove the sources `classifyStoredRiderText` asked the caller to drop, so
  * their text cannot reach a prompt builder. Skipping means nothing unless the
  * offending value actually leaves the prompt; left in and merely unscreened, it
@@ -1367,6 +1390,8 @@ export interface PreparedAdvicePrompt {
    * directions of that equality are a defect when broken.
    */
   allowedSessionIds: string[];
+  /** What the rider logged behind this prompt, for `evaluateAdvicePolicy`'s no-data rule. */
+  loggedData: LoggedSessionData;
   /** What `evaluateAdvicePolicy` falls back to when the model's `data_used` is unusable. */
   fallbackDataUsed: AdviceDataUsed;
   /**
@@ -1511,6 +1536,13 @@ export function prepareTuningAdvicePrompt(
     },
     messages: (retrieved) => buildMessages({ ...promptInput, retrieved }),
     allowedSessionIds: collectTuningAdviceSessionIds(promptInput),
+    loggedData: {
+      hasData: hasManualSessionData(promptInput.session),
+      sessionIds: sessionIdsWithLoggedData(
+        previousSession ? [promptInput.session, previousSession] : [promptInput.session],
+        screenedContext,
+      ),
+    },
     // The context's own flags, except that an ambient temperature the rider
     // submitted with the question counts as weather data - `formatMetaBlock`
     // prints it - even when no environment row is stored for the session.
@@ -1592,6 +1624,12 @@ export function prepareDayPlanPrompt(input: DayPlanPromptInput): AdvicePromptPre
     // session the route synthesises is not one of them and is never printed -
     // see `collectDayPlanSessionIds`.
     allowedSessionIds: collectDayPlanSessionIds(screenedInput),
+    // A plan has no session of its own; it reads the recent ones, so one of
+    // them holding data is enough.
+    loggedData: {
+      hasData: screenedInput.recentSessions.some(hasManualSessionData),
+      sessionIds: sessionIdsWithLoggedData(screenedInput.recentSessions, screenedInput.raceEngineerContext),
+    },
     fallbackDataUsed: screenedInput.raceEngineerContext.dataUsed,
     screenedContext: screenedInput.raceEngineerContext,
   };

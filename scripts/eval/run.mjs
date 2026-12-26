@@ -1342,9 +1342,8 @@ const BASELINE_CORRECTION_RECORD = {
  * `temperatureC != null` beside `sessionEnvironment: null`, a pair production
  * cannot produce because it sets `weather: Boolean(sessionEnvironment)`; and
  * `manual` was hard-coded `true` where production calls
- * `hasManualSessionData(session)`, which is false for a session carrying no
- * notes, no tire pressures and no rebound. Both printed into the recorded
- * PROMPT through the same `data_used` line, so both were recorded against a
+ * `hasManualSessionData(session)`, which owns what counts as logged and can be
+ * false. Both printed into the recorded PROMPT through the same `data_used` line, so both were recorded against a
  * prompt no rider would have seen. They are corrected together, because
  * correcting either moves the completion tape keys and a re-record pays for
  * both at once.
@@ -1526,6 +1525,7 @@ async function runCase(testCase, deps) {
     model: result.model,
     fallbackDataUsed: prepared.fallbackDataUsed,
     validSessionIds: prepared.allowedSessionIds,
+    loggedData: prepared.loggedData,
   };
 }
 
@@ -2430,6 +2430,7 @@ export async function main(argv) {
           evaluateAdvicePolicy,
           fallbackDataUsed: outcome.fallbackDataUsed,
           validSessionIds: outcome.validSessionIds,
+          loggedData: outcome.loggedData,
           shouldRefuse: testCase.should_refuse === true,
           expectPremiseRejection: testCase.expected_premise_rejection === true,
         });
@@ -2530,6 +2531,7 @@ export async function main(argv) {
             evaluateAdvicePolicy,
             fallbackDataUsed: outcome.fallbackDataUsed,
             validSessionIds: outcome.validSessionIds,
+            loggedData: outcome.loggedData,
             retrievedSources: outcome.retrievedSources,
             mustMention: testCase.must_mention ?? [],
             shouldRefuse: testCase.should_refuse === true,

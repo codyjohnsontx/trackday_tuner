@@ -17,6 +17,7 @@ export type AdvicePolicyViolation =
   | 'unsafe_magnitude'
   | 'ungrounded_recommendation'
   | 'high_confidence_without_support'
+  | 'no_session_data'
   | 'actionable_prose_without_changes';
 
 export interface AdvicePolicyEvaluation {
@@ -30,10 +31,24 @@ export interface AdvicePolicyEvaluation {
   advice: AdviceResponse;
 }
 
+/** What the rider logged behind the prompt. Built by the `prepare*` functions in `lib/rag/prompt.ts`. */
+export interface LoggedSessionData {
+  /** Whether the session being answered, or any session a day plan reads, holds logged data. */
+  hasData: boolean;
+  /** The printed sessions that hold logged data. Citing one of these is citing the rider's own data. */
+  sessionIds: string[];
+}
+
 interface AdvicePolicyInput {
   advice: AdviceResponse;
   fallbackDataUsed: AdviceResponse['data_used'];
   validSessionIds?: string[];
+  /**
+   * With nothing logged and no cited session that holds data, the answer rests
+   * on general sources alone and is served at low confidence. Omitted, the rule
+   * does not run.
+   */
+  loggedData?: LoggedSessionData;
   /**
    * Post-session advice that recommends nothing is a non-answer, so the default
    * is to force a refusal. A morning day plan is different: the day-plan prompt
@@ -252,8 +267,16 @@ function supportedHighConfidence(
   return hasSupportForHighConfidence(advice, validSessionIds);
 }
 
-function downgradeConfidence(): AdviceConfidence {
-  return 'medium';
+/**
+ * Confidence the rider's own data does not back. A citation of a session they
+ * left blank is verified but is not data, so it does not lift the answer.
+ */
+function confidentWithoutSessionData(
+  advice: AdviceResponse,
+  loggedData: LoggedSessionData | undefined,
+): boolean {
+  if (!loggedData || loggedData.hasData || advice.confidence === 'low') return false;
+  return !hasVerifiedPersonalEvidence(advice, loggedData.sessionIds);
 }
 
 export function evaluateAdvicePolicy(input: AdvicePolicyInput): AdvicePolicyEvaluation {
@@ -358,14 +381,21 @@ export function evaluateAdvicePolicy(input: AdvicePolicyInput): AdvicePolicyEval
     };
   }
 
+  const confidenceViolations: AdvicePolicyViolation[] = [];
+  let confidence: AdviceConfidence = advice.confidence;
   if (!supportedHighConfidence(advice, input.validSessionIds)) {
+    confidenceViolations.push('high_confidence_without_support');
+    confidence = 'medium';
+  }
+  if (confidentWithoutSessionData(advice, input.loggedData)) {
+    confidenceViolations.push('no_session_data');
+    confidence = 'low';
+  }
+  if (confidenceViolations.length > 0) {
     return {
       decision: 'downgrade_confidence',
-      violations: ['high_confidence_without_support', ...evidenceViolations],
-      advice: {
-        ...advice,
-        confidence: downgradeConfidence(),
-      },
+      violations: [...confidenceViolations, ...evidenceViolations],
+      advice: { ...advice, confidence },
     };
   }
 

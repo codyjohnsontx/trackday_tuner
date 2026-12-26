@@ -627,6 +627,69 @@ describe('POST /api/ai/day-plan safety layer', () => {
   });
 });
 
+describe('POST /api/ai/day-plan with nothing logged', () => {
+  const blank = { sessionFrontTirePressure: '', sessionRearTirePressure: '' };
+  const FULL_SESSION_ID = '88888888-8888-4888-8888-888888888888';
+
+  function modelAnswers(overrides: Record<string, unknown> = {}) {
+    generateAdvice.mockResolvedValue({
+      advice: validAdvice(overrides),
+      retrieved: [],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+      latencyMs: 42,
+      model: 'test-model',
+    });
+  }
+
+  it.each([
+    ['the only session is blank', blank],
+    ['the vehicle has no sessions', { withoutSessions: true }],
+  ])('serves a confident plan at low confidence when %s, and audits it', async (_label, rows) => {
+    createClient.mockResolvedValue(createServerClient(rows));
+    modelAnswers({ confidence: 'high' });
+
+    const body = await (await post({ vehicle_id: VEHICLE_ID })).json();
+
+    expect(body.advice.refusal).toBeNull();
+    expect(body.advice.confidence).toBe('low');
+    const row = aiRequests.find((entry) => entry.request_id === body.request_id);
+    expect(row?.status).toBe('ok_confidence_downgraded');
+    expect(row?.policy_violations).toContain('no_session_data');
+  });
+
+  it('is not talked out of it by evidence citing the blank session', async () => {
+    createClient.mockResolvedValue(createServerClient(blank));
+    modelAnswers({
+      personal_evidence: [{ label: 'Last session', detail: 'It was sunny.', source_session_id: SESSION_ID }],
+    });
+
+    const body = await (await post({ vehicle_id: VEHICLE_ID })).json();
+    expect(body.advice.confidence).toBe('low');
+  });
+
+  it('counts an outcome the rider recorded on a blank session', async () => {
+    createClient.mockResolvedValue(createServerClient({ ...blank, feedbackNotes: 'Rear slid on exit.' }));
+    modelAnswers({
+      personal_evidence: [{ label: 'Outcome', detail: 'Rear slid on exit.', source_session_id: SESSION_ID }],
+    });
+
+    const body = await (await post({ vehicle_id: VEHICLE_ID })).json();
+    expect(body.advice.confidence).toBe('medium');
+  });
+
+  it.each([
+    ['the newest session', {}],
+    ['an older session behind a blank one', { ...blank, olderSessions: [{ id: FULL_SESSION_ID, date: '2026-07-20' }] }],
+  ])('leaves the plan as the model gave it when %s holds data', async (_label, rows) => {
+    createClient.mockResolvedValue(createServerClient(rows));
+
+    const body = await (await post({ vehicle_id: VEHICLE_ID })).json();
+    expect(body.advice).toEqual(validAdvice());
+    const row = aiRequests.find((entry) => entry.request_id === body.request_id);
+    expect(row?.policy_violations).toEqual([]);
+  });
+});
+
 describe('POST /api/ai/day-plan audit and rate limiting', () => {
   it('writes an ai_requests row for a successful plan', async () => {
     const response = await post({ vehicle_id: VEHICLE_ID, weather_condition: 'sunny' });
@@ -1776,6 +1839,7 @@ describe('the eval harness builds the day-plan prompt this route builds', () => 
     expect(harnessPrepared.messages(retrieved)).toEqual(routePrepared.messages(retrieved));
     expect(harnessPrepared.retrieval).toEqual(routePrepared.retrieval);
     expect(harnessPrepared.allowedSessionIds).toEqual(routePrepared.allowedSessionIds);
+    expect(harnessPrepared.loggedData).toEqual(routePrepared.loggedData);
     expect(harnessPrepared.fallbackDataUsed).toEqual(routePrepared.fallbackDataUsed);
   });
 
