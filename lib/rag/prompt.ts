@@ -1149,8 +1149,8 @@ function collectDayPlanSessionIds(
 
 /**
  * The printed sessions that hold something the rider logged, for the policy's
- * no-data rule: setup or notes on the session itself, an outcome recorded on
- * it, or an imported telemetry summary. A subset of the accepted ids.
+ * no-data rule: setup or notes on the session itself, or an outcome recorded on
+ * it. A subset of the accepted ids.
  *
  * `sessions` are the ones printed in full by `formatSessionBlock` and get the
  * full check. `similar_sessions` prints cold pressures and notes but no other
@@ -1165,7 +1165,6 @@ function sessionIdsWithLoggedData(sessions: Session[], context: RaceEngineerCont
       .map((item) => item.session.id),
     ...context.recentFeedback.map((item) => item.session_id),
     ...context.recentRecommendations.map((item) => item.outcome_session_id),
-    context.telemetrySummary?.session_id,
   ]);
 }
 

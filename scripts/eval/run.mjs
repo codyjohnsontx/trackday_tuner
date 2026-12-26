@@ -1342,9 +1342,8 @@ const BASELINE_CORRECTION_RECORD = {
  * `temperatureC != null` beside `sessionEnvironment: null`, a pair production
  * cannot produce because it sets `weather: Boolean(sessionEnvironment)`; and
  * `manual` was hard-coded `true` where production calls
- * `hasManualSessionData(session)`, which is false for a session carrying no
- * notes, no tire pressures and no rebound. Both printed into the recorded
- * PROMPT through the same `data_used` line, so both were recorded against a
+ * `hasManualSessionData(session)`, which owns what counts as logged and can be
+ * false. Both printed into the recorded PROMPT through the same `data_used` line, so both were recorded against a
  * prompt no rider would have seen. They are corrected together, because
  * correcting either moves the completion tape keys and a re-record pays for
  * both at once.

@@ -1929,6 +1929,21 @@ describe('the ids a prepared prompt prints are the ids it lets the policy accept
       });
       expect(confidenceCiting(cited, { raceEngineerContext })).toBe(expected);
     });
+
+    it('does not count the summary that saving laps writes on a blank session', () => {
+      const telemetrySummary = {
+        id: '66666666-6666-6666-6666-666666666666',
+        user_id: 'user-1',
+        session_id: SESSION_ID,
+        vehicle_id: '11111111-1111-1111-1111-111111111111',
+        source: 'manual',
+        summary: '8 included manual laps',
+        metrics: { lap_count: 8 },
+        created_at: '2026-04-01T00:00:00Z',
+        updated_at: '2026-04-01T00:00:00Z',
+      } as TelemetrySummary;
+      expect(confidenceCiting(SESSION_ID, { raceEngineerContext: emptyContext({ telemetrySummary }) })).toBe('low');
+    });
   });
 
   it('STILL never serves an id that was never printed', () => {

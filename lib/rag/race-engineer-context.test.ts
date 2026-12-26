@@ -262,8 +262,6 @@ describe('the setup jsonb a rider can actually have stored', () => {
     ['rear preload', { suspension: { rear: { preload: '6' } } }],
     ['rear compression', { suspension: { rear: { compression: '12' } } }],
     ['sag', { extra_modules: { geometry: { sag_front: '35' } } }],
-    ['front hot pressure', { tires: { front: { pressure: '', hot_pressure: '34' } } }],
-    ['rear hot pressure', { tires: { rear: { pressure: '', hot_pressure: '32' } } }],
     ['front camber', { alignment: { front_camber: '-2.5' } }],
     ['rear camber', { alignment: { rear_camber: '-2.5' } }],
     ['front toe', { alignment: { front_toe: '-2.5' } }],
@@ -282,6 +280,11 @@ describe('the setup jsonb a rider can actually have stored', () => {
   it('does not count a tire brand or compound on its own', () => {
     const end = { brand: 'Pirelli', compound: 'SC1', pressure: '' };
     const tires = { front: end, rear: end, condition: 'scrubbed' };
+    expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
+  });
+
+  it('does not count a hot pressure on its own, which no prompt prints', () => {
+    const tires = { front: { pressure: '', hot_pressure: '34' }, rear: { pressure: '', hot_pressure: '32' } };
     expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
   });
 

@@ -191,22 +191,22 @@ export function hasLoggedPressureOrNote(session: Session): boolean {
 }
 
 /**
- * Whether the rider logged anything a setup answer can rest on: a note, a tire
- * pressure, or a suspension, geometry, alignment, gearing or aero setting. It
- * sets the prompt's `manual` flag and decides whether `evaluateAdvicePolicy`
- * lets an answer read as confident, so a setting missing from this list costs a
- * rider who logged only that setting their confidence. Tire brand and compound
- * are absent on purpose, and so is suspension `direction`, which the form
- * stores a default for on every session. Hot pressure counts although no prompt
- * prints it.
+ * Whether the rider logged anything a setup answer can rest on: a note, a cold
+ * tire pressure, or a suspension, geometry, alignment, gearing or aero setting.
+ * A field counts only when `formatSessionBlock` prints it, so hot pressure does
+ * not count: no prompt prints it, and an answer cannot rest on a value the model
+ * never saw. Tire brand and compound are printed and still absent on purpose,
+ * and so is suspension `direction`, which the form stores a default for on every
+ * session. It sets the prompt's `manual` flag and decides whether
+ * `evaluateAdvicePolicy` lets an answer read as confident, so a printed setting
+ * missing from this list costs a rider who logged only that setting their
+ * confidence.
  */
 export function hasManualSessionData(session: Session): boolean {
   const { front, rear } = session.suspension ?? {};
   const { geometry, drivetrain, aero } = session.extra_modules ?? {};
   const alignment = session.alignment;
   return hasLoggedPressureOrNote(session) || [
-    session.tires?.front?.hot_pressure,
-    session.tires?.rear?.hot_pressure,
     front?.preload,
     front?.compression,
     front?.rebound,

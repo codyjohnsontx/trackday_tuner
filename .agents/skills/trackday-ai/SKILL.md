@@ -349,9 +349,8 @@ walks both crashes through the real server actions.
 
 **`formatValue` IS NOT THE ONLY READER OF THOSE LEAVES, AND IT IS NOT THE FIRST
 ONE A REQUEST REACHES.** `lib/rag/race-engineer-context.ts` reads
-the tire, suspension and geometry leaves in
-`hasManualSessionData` and `selectSimilarSessions`, and both routes call it
-BEFORE the prompt is built - tuning-advice through `loadRaceEngineerContext`,
+setup leaves in `hasManualSessionData` (the function owns which) and
+`selectSimilarSessions`, and both routes call it BEFORE the prompt is built - tuning-advice through `loadRaceEngineerContext`,
 day-plan inline - so fixing only the formatter left every one of those leaves
 still taking the request out, from inside the same error boundary. `leafText`
 there is the same rule `formatValue` applies, and `normalize` and `parseNumber`
@@ -579,13 +578,14 @@ the ceiling, the at-ceiling, the missing-number, a negative and a range per dash
 character pinned beside each other - and the rider-facing walk is
 `tests/unit/negative-magnitude-refused.test.ts`.
 
-**A session with nothing logged is not answered confidently.** With no tire pressure,
+**A session with nothing logged is not answered confidently.** With no cold tire pressure,
 suspension, geometry, alignment, gearing or aero setting and no note
 (`hasManualSessionData`), and no cited
 session that holds data, `evaluateAdvicePolicy` serves the answer at `low` and
 records `no_session_data`. Citing the blank session itself does not count, and
-neither does the `data_used` the model claims. Tire brand,
-compound and lap times alone do not count. A session printed only in `similar_sessions`
+neither does the `data_used` the model claims. A field counts only when
+`formatSessionBlock` prints it, so hot pressure does not count. Tire brand and
+compound are printed and still do not count, and neither do lap times alone. A session printed only in `similar_sessions`
 counts for its cold pressures and notes, not its suspension. The `prepare*` functions return
 `loggedData` beside the prompt; a day plan has no session of its own, so any
 recent session holding data is enough.
