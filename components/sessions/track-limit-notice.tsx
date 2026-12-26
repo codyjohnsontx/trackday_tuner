@@ -14,9 +14,6 @@ interface TrackLimitNoticeProps {
  * so the two read the same sentence from `describeSessionTrackGap`
  * (lib/session-track.ts). Styled like the trackless notice beside it on the
  * session page: a caution on a nested row, not a refusal - the session saves.
- *
- * The vehicle delete form borrows the same caution, with its own copy, for a
- * bike that is gone while its photos are not confirmed removed.
  */
 export function TrackLimitNotice({ id, title, message, className }: TrackLimitNoticeProps) {
   return (
