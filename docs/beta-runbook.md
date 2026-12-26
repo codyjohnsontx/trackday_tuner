@@ -124,6 +124,32 @@ outside the migrations and needs a decision rather than a paste: a
 lock down is a grant that never ran, and a trigger on `auth.users` that no
 migration names fires alongside the one that does.
 
+### List stored bike photos nothing uses
+
+`scripts/sql/unused-vehicle-photos.sql` lists the objects in the public
+`vehicle-photos` bucket that no bike or session points at, with their size. It
+is one read-only `select` and deletes nothing. It does read application rows
+(the photo addresses and open handovers) and the bucket's object list.
+
+**The result is private.** A path holds a rider's account id and the name of
+the file they picked. Do not paste the result, or a path from it, into an issue
+or a pull request.
+
+1. Paste the file into the hosted SQL editor, run as `postgres`, with the row
+   limit set to **No limit**. The three count rows come last, so a result
+   without them was cut short.
+2. Read the `result` column:
+   - `leftover` - no use found, and stored more than a day ago.
+   - `check by hand` - a use could not be ruled out, and `note` says why. Do not
+     treat it as a leftover.
+   - `total: leftover` and `total: check by hand` - how many, and their size.
+   - `left out: newer than a day` - counted but not listed, because an upload
+     may still be on its way to its bike.
+
+An error naming a missing table or column means the session photo or handover
+migration has not been applied, so there is no answer yet. Run it again before
+acting on an older result: a bike can start using a photo at any time.
+
 ### Before applying the profiles trigger: confirm the hosted table takes its insert
 
 `20260816001200` puts a `profiles` insert on the path of **every** signup,
