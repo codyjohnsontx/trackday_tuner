@@ -196,6 +196,34 @@ test.describe('a custom track under a seeded circuit\'s name', () => {
     expect(await ownTracks()).toEqual([]);
   });
 
+  test('does not put a late question to a name typed while the save was in flight', async ({ page }) => {
+    await gotoPage(page, '/tracks/new');
+    await fillTrackForm(page, 'COTA');
+
+    // Hold the save (a POST to the page's own URL) until the name has been edited.
+    let release = () => {};
+    const edited = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/tracks/new', async (route) => {
+      if (route.request().method() === 'POST') await edited;
+      await route.continue();
+    });
+    const submitted = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/tracks/new'));
+    await page.getByRole('button', { name: 'Add Track' }).click();
+    await submitted;
+    await page.getByLabel('Track name').fill('Road America');
+    release();
+
+    // The Save button is back once the answer has landed, and COTA's question is not asked.
+    await expect(page.getByRole('button', { name: 'Add Track' })).toBeEnabled();
+    await expect(question(page)).toHaveCount(0);
+    await expect(page.getByLabel('Track name')).toHaveValue('Road America');
+
+    // The new name gets its own check rather than COTA's answer.
+    await page.getByRole('button', { name: 'Add Track' }).click();
+    await expect(question(page)).toHaveAccessibleName('Road America is already in the track list');
+    expect(await ownTracks()).toEqual([]);
+  });
+
   test('asks before a rename onto a circuit\'s name, and not when the track keeps its own', async ({ page }) => {
     const [track] = await addOwnTracks(['PW Local Loop']);
     await gotoPage(page, `/tracks/${track.id}`);

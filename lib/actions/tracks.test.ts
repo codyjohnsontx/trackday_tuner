@@ -459,8 +459,8 @@ describe('a custom track under a seeded circuit\'s name', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: 'Not saved yet: Road America (Plymouth, Wisconsin) is already in the track list.',
-      question: { kind: 'known_circuit', circuit: roadAmerica },
+      error: 'Not saved yet: a circuit in the track list already has this name.',
+      question: { circuit: roadAmerica },
     });
     expect(tables.insert).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
@@ -473,9 +473,8 @@ describe('a custom track under a seeded circuit\'s name', () => {
 
     expect(result).toEqual({
       ok: false,
-      error:
-        'Not saved yet: "cota" is another name for Circuit of the Americas (Austin, Texas), which is already in the track list.',
-      question: { kind: 'known_circuit', circuit: cota },
+      error: 'Not saved yet: a circuit in the track list already has this name.',
+      question: { circuit: cota },
     });
     expect(tables.insert).not.toHaveBeenCalled();
   });
@@ -512,7 +511,7 @@ describe('a custom track under a seeded circuit\'s name', () => {
 
       const result = await createTrack({ name: 'Road America', addAnyway: addAnyway as never });
 
-      expect(result).toMatchObject({ ok: false, question: { kind: 'known_circuit' } });
+      expect(result).toMatchObject({ ok: false, question: { circuit: roadAmerica } });
       expect(tables.insert).not.toHaveBeenCalled();
     }
   });
@@ -522,7 +521,7 @@ describe('a custom track under a seeded circuit\'s name', () => {
 
     const result = await createTrack({ name: 'Road America' });
 
-    expect(result).toMatchObject({ ok: false, question: { kind: 'known_circuit', circuit: roadAmerica } });
+    expect(result).toMatchObject({ ok: false, question: { circuit: roadAmerica } });
     expect(tables.capCount).not.toHaveBeenCalled();
   });
 
@@ -551,20 +550,39 @@ describe('a custom track under a seeded circuit\'s name', () => {
     });
   });
 
-  it('asks rather than saves when the name could not be checked', async () => {
+  it('returns an ordinary error when the check fails, and checks and saves on the next try', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const tables = trackTables({ seeded, lookupError: 'connection reset', existing: { id: 'track-1', name: 'Old Name', location: null } });
+    const existing = { id: 'track-1', name: 'Old Name', location: null };
+    const saves = [
+      (name: string) => createTrack({ name }),
+      (name: string) => updateTrack('track-1', { name }),
+    ];
 
-    const expected = {
-      ok: false,
-      error: 'Not saved yet: the track list could not be checked for a circuit with this name.',
-      question: { kind: 'unchecked' },
-    };
-    await expect(createTrack({ name: 'Angleton Kart Track' })).resolves.toEqual(expected);
-    await expect(updateTrack('track-1', { name: 'Angleton Kart Track' })).resolves.toEqual(expected);
-    expect(tables.insert).not.toHaveBeenCalled();
-    expect(tables.update).not.toHaveBeenCalled();
+    for (const save of saves) {
+      const down = trackTables({ seeded, aliases, existing, lookupError: 'connection reset' });
+      await expect(save('Angleton Kart Track')).resolves.toEqual({
+        ok: false,
+        error: 'Could not check the track list, so nothing was saved. Try again.',
+      });
+      expect(down.insert).not.toHaveBeenCalled();
+      expect(down.update).not.toHaveBeenCalled();
+
+      const up = trackTables({ seeded, aliases, existing });
+      await expect(save('Road America')).resolves.toMatchObject({ ok: false, question: { circuit: roadAmerica } });
+      await expect(save('Angleton Kart Track')).resolves.toMatchObject({ ok: true, data: { name: 'Angleton Kart Track' } });
+      expect(up.insert.mock.calls.length + up.update.mock.calls.length).toBe(1);
+    }
     errorSpy.mockRestore();
+  });
+
+  it('saves a short name that is part of more circuits than a lookup reads', async () => {
+    const many = Array.from({ length: 1500 }, (_, index) => ({ id: `s-${index}`, name: `Raceway ${index}`, location: null }));
+    const tables = trackTables({ seeded: many, existing: { id: 'track-1', name: 'Old Name', location: null } });
+
+    await expect(createTrack({ name: 'a' })).resolves.toMatchObject({ ok: true, data: { name: 'a' } });
+    await expect(updateTrack('track-1', { name: 'a' })).resolves.toMatchObject({ ok: true, data: { name: 'a' } });
+    expect(tables.insert).toHaveBeenCalledTimes(1);
+    expect(tables.update).toHaveBeenCalledTimes(1);
   });
 
   it('asks instead of renaming a track onto a seeded circuit\'s name or alias', async () => {
@@ -573,7 +591,7 @@ describe('a custom track under a seeded circuit\'s name', () => {
 
       const result = await updateTrack('track-1', { name });
 
-      expect(result).toMatchObject({ ok: false, question: { kind: 'known_circuit', circuit } });
+      expect(result).toMatchObject({ ok: false, question: { circuit } });
       expect(tables.update).not.toHaveBeenCalled();
       expect(revalidatePath).not.toHaveBeenCalled();
     }

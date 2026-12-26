@@ -14,9 +14,8 @@ import { buildTrackAliasIndex, buildTrackLayoutIndex, type TrackDirectory } from
 import {
   askBeforeSavingTrackName,
   isAtCustomTrackCapInDatabase,
-  trackNameQuestionMessage,
   visibleTracksFilter,
-  type TrackNameQuestion,
+  type TrackNameRefusal,
 } from '@/lib/track-lookup';
 import type { TableInsert } from '@/types/supabase';
 import type { ActionResult, Track, TrackAlias, TrackLayout } from '@/types';
@@ -126,17 +125,17 @@ async function getTrackForUser(id: string, userId: string): Promise<Track | null
  * The question rides on a failed result rather than a third shape so a caller
  * that knows nothing about it still reads "not saved" and a sentence saying why.
  */
-export type TrackSaveResult = ActionResult<Track> | { ok: false; error: string; question: TrackNameQuestion };
+export type TrackSaveResult = ActionResult<Track> | TrackNameRefusal;
 
 /** What a rider submits for a custom track. */
 interface TrackSaveInput {
   name: string;
   location?: string | null;
   /**
-   * The rider was shown that this name is one a seeded circuit answers to (or
-   * that it could not be checked) and chose to save theirs anyway. Only a
-   * literal `true` counts, so a page that predates the question, or a request
-   * that leaves the field out, is asked rather than waved through.
+   * The rider was shown that this name is one a seeded circuit answers to
+   * and chose to save theirs anyway. Only a literal `true` counts, so a page
+   * that predates the question, or a request that leaves the field out, is
+   * asked rather than waved through.
    */
   addAnyway?: boolean;
 }
@@ -156,8 +155,8 @@ export async function createTrack(input: TrackSaveInput): Promise<TrackSaveResul
   // Asked before the cap is counted: a rider at the cap who typed a circuit the
   // app already has needs no slot to use it, so the cap is not what they hear.
   if (input.addAnyway !== true) {
-    const question = await askBeforeSavingTrackName(supabase, user.id, name);
-    if (question) return { ok: false, error: trackNameQuestionMessage(question, name), question };
+    const refusal = await askBeforeSavingTrackName(supabase, user.id, name);
+    if (refusal) return refusal;
   }
 
   const profile = await getUserProfile();
@@ -223,8 +222,8 @@ export async function updateTrack(id: string, input: TrackSaveInput): Promise<Tr
   // Only a rename onto a different name is a new claim on that name. A save that
   // keeps the track's own name - a location edit, a change of case - asks nothing.
   if (input.addAnyway !== true) {
-    const question = await askBeforeSavingTrackName(supabase, user.id, name, existingTrack.name);
-    if (question) return { ok: false, error: trackNameQuestionMessage(question, name), question };
+    const refusal = await askBeforeSavingTrackName(supabase, user.id, name, existingTrack.name);
+    if (refusal) return refusal;
   }
 
   const { data, error } = await supabase

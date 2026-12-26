@@ -173,6 +173,18 @@ export type VisibleTrackLookup =
  */
 type TrackNameScope = 'visible' | 'seeded';
 
+/**
+ * How many rows each scope reads before the answer is cut off.
+ *
+ * `seeded` is a curated list the app ships, so its bound is PostgREST's own
+ * `max_rows`: a short name whose wide pattern matches every circuit still sees
+ * all of them. `visible` keeps the small bound the session save relies on.
+ */
+const SCOPE_MATCH_LIMIT: Record<TrackNameScope, number> = {
+  visible: TRACK_NAME_MATCH_LIMIT,
+  seeded: 1000,
+};
+
 /** What a lookup answers with; `location` only in the scope whose caller shows it. */
 type FoundTrack = { id: string; name: string; location?: string | null };
 
@@ -199,7 +211,9 @@ const SCOPE_LOG_LABEL: Record<TrackNameScope, { tracks: string; aliases: string 
  * was never trimmed - and that pattern can be broad enough to match a great many
  * rows.
  *
- * Which is why reaching the limit is `unproven` and not `absent`. The rows come
+ * Which is why reaching the limit is `unproven` and not `absent` for a session.
+ * The seeded scope carries on to the aliases instead: its caller can only offer a
+ * circuit it found, and a name it cannot finish checking is saved. The rows come
  * back ordered so the same request cannot answer differently twice, and
  * `findTrackByName` still decides on whatever came back.
  */
@@ -223,7 +237,7 @@ async function lookUpTrackByName(
     const { data, error } = await orderOwnTracksFirst(scoped.ilike('name', pattern))
       .order('name', { ascending: true })
       .order('id', { ascending: true })
-      .limit(TRACK_NAME_MATCH_LIMIT);
+      .limit(SCOPE_MATCH_LIMIT[scope]);
 
     if (error) {
       return {
@@ -243,7 +257,7 @@ async function lookUpTrackByName(
     // look on.
     if (matched) outranked ??= matched;
 
-    if (rows.length >= TRACK_NAME_MATCH_LIMIT) {
+    if (scope === 'visible' && rows.length >= TRACK_NAME_MATCH_LIMIT) {
       return {
         status: 'unproven',
         log: `${label} truncated`,
@@ -262,7 +276,7 @@ async function lookUpTrackByName(
  * The circuit an alias names, under the same bound and the same three answers as
  * the name lookup above.
  *
- * The two patterns and the `unproven` reading are deliberately identical,
+ * The two patterns and what each scope makes of a full read are deliberately identical,
  * because the consequence of getting it wrong is identical: a truncated read
  * that answers "absent" creates a second row for a circuit the rider already
  * has. The alias table is small today, and a bound that is never reached is
@@ -285,7 +299,7 @@ async function lookUpTrackByAlias(
       .select(scope === 'seeded' ? 'alias, tracks!inner(id, name, location, is_seeded)' : 'alias, tracks!inner(id, name)')
       .ilike('alias', pattern)
       .order('alias', { ascending: true })
-      .limit(TRACK_NAME_MATCH_LIMIT);
+      .limit(SCOPE_MATCH_LIMIT[scope]);
 
     if (error) {
       return {
@@ -308,7 +322,7 @@ async function lookUpTrackByAlias(
     );
     if (matched) return { status: 'found', track: matched.track };
 
-    if (rows.length >= TRACK_NAME_MATCH_LIMIT) {
+    if (scope === 'visible' && rows.length >= TRACK_NAME_MATCH_LIMIT) {
       return {
         status: 'unproven',
         log: `${label} truncated`,
@@ -348,7 +362,7 @@ export async function findVisibleTrackByName(
 /** A seeded circuit, with what a rider needs to tell it from a place of their own. */
 export type KnownCircuit = { id: string; name: string; location: string | null };
 
-/** What the seeded-circuit check found, including the case where it cannot say. */
+/** What the seeded-circuit check found; `unproven` is a read that failed. */
 export type KnownCircuitLookup =
   | { status: 'found'; circuit: KnownCircuit }
   | { status: 'absent' }
@@ -372,17 +386,18 @@ export async function findSeededCircuitByName(
   return { status: 'found', circuit: { id, name, location: location?.trim() || null } };
 }
 
-/**
- * What a save of a custom track's name is waiting on the rider for.
- *
- * `known_circuit`: the name is one a seeded circuit answers to. `unchecked`: the
- * lookup could not say either way, and saving on an open question is how the
- * second row gets made, so the rider is asked rather than the check skipped.
- */
-export type TrackNameQuestion = { kind: 'known_circuit'; circuit: KnownCircuit } | { kind: 'unchecked' };
+/** What a save is waiting on the rider for: the name is one this seeded circuit answers to. */
+export type TrackNameQuestion = { circuit: KnownCircuit };
+
+/** Why a name was not saved: a question for the rider, or a check that failed. */
+export type TrackNameRefusal =
+  | { ok: false; error: string; question: TrackNameQuestion }
+  | { ok: false; error: string };
 
 /**
- * Whether saving a custom track under `name` has to ask the rider first.
+ * Whether saving a custom track under `name` has to ask the rider first: the
+ * failed result to return instead of saving, or null to go ahead. A read that
+ * failed is an ordinary error, so saving again repeats the check.
  *
  * `currentName` is the name the track already has when this is a rename: a save
  * that leaves the name the same circuit-name it was is not a new claim on that
@@ -393,15 +408,21 @@ export async function askBeforeSavingTrackName(
   userId: string,
   name: string,
   currentName?: string | null,
-): Promise<TrackNameQuestion | null> {
+): Promise<TrackNameRefusal | null> {
   if (currentName != null && trackNameKey(currentName) === trackNameKey(name)) return null;
 
   const lookup = await findSeededCircuitByName(supabase, userId, name);
   if (lookup.status === 'absent') return null;
-  if (lookup.status === 'found') return { kind: 'known_circuit', circuit: lookup.circuit };
+  if (lookup.status === 'found') {
+    return {
+      ok: false,
+      error: 'Not saved yet: a circuit in the track list already has this name.',
+      question: { circuit: lookup.circuit },
+    };
+  }
 
   console.error(lookup.log, lookup.detail);
-  return { kind: 'unchecked' };
+  return { ok: false, error: 'Could not check the track list, so nothing was saved. Try again.' };
 }
 
 /** A circuit with its location, as one phrase: "Road America (Plymouth, Wisconsin)". */
@@ -414,29 +435,12 @@ function typedAnAlias(typed: string, circuit: { name: string }): boolean {
   return trackNameKey(typed) !== trackNameKey(circuit.name);
 }
 
-/**
- * The sentence a save returns alongside a question, for a caller that shows
- * only the error text. It has to stand on its own: nothing was saved, and why.
- */
-export function trackNameQuestionMessage(question: TrackNameQuestion, typed: string): string {
-  if (question.kind === 'unchecked') {
-    return 'Not saved yet: the track list could not be checked for a circuit with this name.';
-  }
-  const known = describeKnownCircuit(question.circuit);
-  return typedAnAlias(typed, question.circuit)
-    ? `Not saved yet: "${typed.trim()}" is another name for ${known}, which is already in the track list.`
-    : `Not saved yet: ${known} is already in the track list.`;
-}
-
 /** The words of the question as the track form shows it. */
 export interface TrackNameQuestionCopy {
   title: string;
   body: string;
-  /**
-   * The answer that saves nothing new: use the known circuit, or check again.
-   * `href` is where the known circuit lives; without one the answer is a retry.
-   */
-  primary: { label: string; href: string | null };
+  /** The answer that saves nothing new: use the known circuit, which lives at `href`. */
+  primary: { label: string; href: string };
   /** The answer that saves what the rider typed, once, without asking again. */
   keepMine: string;
 }
@@ -444,9 +448,8 @@ export interface TrackNameQuestionCopy {
 /**
  * What the track form asks, for a new track or a rename.
  *
- * Written here rather than in the component so the two forms, the two kinds of
- * question and the alias case are worded in one place and can be read by a test
- * that has no screen. A rename says what happens to the track being renamed,
+ * Written here rather than in the component so the two forms and the alias
+ * case are worded in one place and can be read by a test that has no screen. A rename says what happens to the track being renamed,
  * because "use the other one" is otherwise a promise about its sessions that
  * nothing here keeps: they stay where they are.
  */
@@ -455,19 +458,9 @@ export function describeTrackNameQuestion(params: {
   typed: string;
   isRename: boolean;
 }): TrackNameQuestionCopy {
-  const { question, isRename } = params;
+  const { question: { circuit }, isRename } = params;
   const typed = params.typed.trim();
 
-  if (question.kind === 'unchecked') {
-    return {
-      title: 'This name could not be checked',
-      body: 'The track list could not be checked for a circuit with this name, so nothing is saved yet.',
-      primary: { label: 'Check again', href: null },
-      keepMine: isRename ? 'Rename mine anyway' : 'Add mine anyway',
-    };
-  }
-
-  const { circuit } = question;
   const known = describeKnownCircuit(circuit);
   const what = typedAnAlias(typed, circuit)
     ? `"${typed}" is another name for ${known}, a circuit the app already has.`

@@ -208,7 +208,7 @@ describe('a custom track under a seeded circuit\'s name', () => {
     await expect(findSeededCircuitByName(client, USER_ID, 'cota')).resolves.toEqual({ status: 'absent' });
   });
 
-  it('cannot say when the read fails or comes back full', async () => {
+  it('cannot say when the read fails', async () => {
     const failing = {
       from: vi.fn(() => {
         const query: Record<string, unknown> = {};
@@ -222,19 +222,18 @@ describe('a custom track under a seeded circuit\'s name', () => {
       status: 'unproven',
       log: '[tracks] seeded circuit lookup failed',
     });
-
-    // A one-letter name: the exact pattern misses and the wide one matches every circuit.
-    const many = Array.from({ length: TRACK_NAME_MATCH_LIMIT }, (_, index) => seeded(`s-${index}`, `Raceway ${index}`));
-    await expect(findSeededCircuitByName(fakeClient(many).client, USER_ID, 'a')).resolves.toMatchObject({
-      status: 'unproven',
-      log: '[tracks] seeded circuit lookup truncated',
-    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refusal = await askBeforeSavingTrackName(failing, USER_ID, 'Road America');
+    expect(refusal).toEqual({ ok: false, error: 'Could not check the track list, so nothing was saved. Try again.' });
+    expect(errorSpy).toHaveBeenCalledWith('[tracks] seeded circuit lookup failed', expect.objectContaining({ error: 'connection reset' }));
+    errorSpy.mockRestore();
   });
 
   it('asks before a new track or a rename takes a seeded circuit\'s name', async () => {
     const expected = {
-      kind: 'known_circuit',
-      circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' },
+      ok: false,
+      error: 'Not saved yet: a circuit in the track list already has this name.',
+      question: { circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } },
     };
 
     await expect(askBeforeSavingTrackName(fakeClient([roadAmerica]).client, USER_ID, 'road america')).resolves.toEqual(expected);
@@ -252,17 +251,31 @@ describe('a custom track under a seeded circuit\'s name', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
-  it('asks rather than saves when the check could not be made', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const many = Array.from({ length: TRACK_NAME_MATCH_LIMIT }, (_, index) => seeded(`s-${index}`, `Raceway ${index}`));
+  it('finds a match that more partial matches than a session lookup reads come before', async () => {
+    const many = Array.from({ length: TRACK_NAME_MATCH_LIMIT + 10 }, (_, index) => seeded(`s-${index}`, `Raceway A${index}`));
+    // Stored with a doubled space, so only the wide pattern can reach it.
+    const last: Row = { id: 'last', name: 'Way  A', is_seeded: true, location: null };
 
-    await expect(askBeforeSavingTrackName(fakeClient(many).client, USER_ID, 'a')).resolves.toEqual({ kind: 'unchecked' });
-    expect(errorSpy).toHaveBeenCalledWith('[tracks] seeded circuit lookup truncated', expect.objectContaining({ trackName: 'a' }));
-    errorSpy.mockRestore();
+    await expect(findSeededCircuitByName(fakeClient([...many, last]).client, USER_ID, 'way a')).resolves.toEqual({
+      status: 'found',
+      circuit: { id: 'last', name: 'Way  A', location: null },
+    });
+  });
+
+  it('asks nothing of a short name that is only part of many circuits, however many there are', async () => {
+    for (const count of [TRACK_NAME_MATCH_LIMIT, 1500]) {
+      const many = Array.from({ length: count }, (_, index) => seeded(`s-${index}`, `Raceway ${index}`));
+
+      await expect(askBeforeSavingTrackName(fakeClient(many).client, USER_ID, 'a')).resolves.toBeNull();
+      // A full list of names does not stand in the way of a circuit's other name.
+      await expect(
+        findSeededCircuitByName(fakeClient(many, [{ alias: 'A', tracks: { ...cota } }]).client, USER_ID, 'a'),
+      ).resolves.toMatchObject({ status: 'found', circuit: { id: 'cota' } });
+    }
   });
 
   it('words the question for a new track, naming the circuit and where it is', () => {
-    const question = { kind: 'known_circuit', circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
+    const question = { circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
 
     expect(describeTrackNameQuestion({ question, typed: 'road america', isRename: false })).toEqual({
       title: 'Road America is already in the track list',
@@ -273,7 +286,7 @@ describe('a custom track under a seeded circuit\'s name', () => {
   });
 
   it('says which circuit a typed alias means, and leaves out a location it does not have', () => {
-    const question = { kind: 'known_circuit', circuit: { id: 'cota', name: 'Circuit of the Americas', location: null } } as const;
+    const question = { circuit: { id: 'cota', name: 'Circuit of the Americas', location: null } } as const;
     const copy = describeTrackNameQuestion({ question, typed: ' COTA ', isRename: false });
 
     expect(copy.title).toBe('Circuit of the Americas is already in the track list');
@@ -284,24 +297,12 @@ describe('a custom track under a seeded circuit\'s name', () => {
   });
 
   it('tells a rider renaming a track what happens to it either way', () => {
-    const question = { kind: 'known_circuit', circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
+    const question = { circuit: { id: 'road-america', name: 'Road America', location: 'Plymouth, Wisconsin' } } as const;
     const copy = describeTrackNameQuestion({ question, typed: 'Road America', isRename: true });
 
     expect(copy.body).toContain('your track keeps the name it has now');
     expect(copy.body).toContain('Sessions already on your track stay on it either way.');
     expect(copy.keepMine).toBe('Different place, rename mine anyway');
-  });
-
-  it('offers a retry, not a circuit, when the name could not be checked', () => {
-    expect(describeTrackNameQuestion({ question: { kind: 'unchecked' }, typed: 'a', isRename: false })).toEqual({
-      title: 'This name could not be checked',
-      body: 'The track list could not be checked for a circuit with this name, so nothing is saved yet.',
-      primary: { label: 'Check again', href: null },
-      keepMine: 'Add mine anyway',
-    });
-    expect(describeTrackNameQuestion({ question: { kind: 'unchecked' }, typed: 'a', isRename: true }).keepMine).toBe(
-      'Rename mine anyway',
-    );
   });
 });
 

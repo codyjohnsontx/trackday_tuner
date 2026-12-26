@@ -33,10 +33,13 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
   const [errorMessage, setErrorMessage] = useState('');
   const [draftMessage, setDraftMessage] = useState('');
 
-  // The name is one a seeded circuit already answers to (or could not be
-  // checked): the save came back with a question instead of a track, and the
-  // rider answers it here before anything is written. See `askBeforeSavingTrackName`.
-  const [question, setQuestion] = useState<TrackNameQuestion | null>(null);
+  // The name is one a seeded circuit already answers to: the save came back with
+  // a question instead of a track, and the rider answers it here before anything
+  // is written. See `askBeforeSavingTrackName`.
+  // It is kept with the name that was submitted and is open only while that is
+  // still the name in the field, which can be edited while a save is in flight.
+  const [asked, setAsked] = useState<{ name: string; question: TrackNameQuestion } | null>(null);
+  const openQuestion = asked?.name === name ? asked.question : null;
   // The name the rider answered "mine anyway" for. A retry of that save - after
   // it failed, say - is not asked a second time. Editing the name ends it, so a
   // rider whose own track could not be added can still get the offer back.
@@ -75,17 +78,17 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
   // screen reader user lands on the group, hears its title and text, and the
   // two answers are the next two stops.
   useEffect(() => {
-    if (question) questionRef.current?.focus();
-  }, [question]);
+    if (openQuestion) questionRef.current?.focus();
+  }, [openQuestion]);
 
   useEffect(() => {
     // Not while the save is still in flight: the Save button is disabled until
     // it settles, and a disabled button cannot take focus.
-    if (question || isPending || !answeredQuestionRef.current) return;
+    if (openQuestion || isPending || !answeredQuestionRef.current) return;
     answeredQuestionRef.current = false;
     const target = errorRef.current ?? formRef.current?.querySelector<HTMLElement>('button[type="submit"]');
     target?.focus();
-  }, [question, errorMessage, isPending]);
+  }, [openQuestion, errorMessage, isPending]);
 
   function save(addAnyway: boolean) {
     setErrorMessage('');
@@ -99,7 +102,7 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
       } catch {
         // A thrown action would unmount the form through the error boundary and
         // take what was typed with it.
-        setQuestion(null);
+        setAsked(null);
         setErrorMessage(SAVE_UNREACHABLE_MESSAGE);
         return;
       }
@@ -107,16 +110,16 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
       if (!result.ok) {
         if ('question' in result) {
           answeredQuestionRef.current = false;
-          setQuestion(result.question);
+          setAsked({ name, question: result.question });
           return;
         }
-        setQuestion(null);
+        setAsked(null);
         setErrorMessage(result.error);
         return;
       }
 
       // A rename stays on this page, so the question it answered has to go.
-      setQuestion(null);
+      setAsked(null);
       if (!isEditing) {
         setName('');
         setLocation('');
@@ -140,8 +143,10 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
     save(true);
   }
 
-  const questionCopy = question ? describeTrackNameQuestion({ question, typed: name, isRename: isEditing }) : null;
-  // Which of the question's two answers is the one in flight.
+  const questionCopy = openQuestion
+    ? describeTrackNameQuestion({ question: openQuestion, typed: name, isRename: isEditing })
+    : null;
+  // Whether the save in flight is the answer to the question.
   const savingMine = isPending && keepMineFor !== null && keepMineFor === trackNameKey(name);
 
   return (
@@ -154,7 +159,7 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
         onChange={(event) => {
           setName(event.target.value);
           // The question, and any answer to it, were about the name as it was submitted.
-          setQuestion(null);
+          setAsked(null);
           setKeepMineFor(null);
         }}
         required
@@ -198,17 +203,11 @@ export function TrackForm({ initialTrack, onSuccessPath = '/tracks' }: TrackForm
             </p>
           </div>
           <div className="grid gap-2">
-            {questionCopy.primary.href ? (
-              <Button asChild fullWidth disabled={isPending} className="text-center">
-                <Link href={questionCopy.primary.href as never} onClick={() => clearDraft(draftKey)}>
-                  {questionCopy.primary.label}
-                </Link>
-              </Button>
-            ) : (
-              <Button type="submit" fullWidth loading={isPending && !savingMine} disabled={isPending} className="text-center">
+            <Button asChild fullWidth disabled={isPending} className="text-center">
+              <Link href={questionCopy.primary.href as never} onClick={() => clearDraft(draftKey)}>
                 {questionCopy.primary.label}
-              </Button>
-            )}
+              </Link>
+            </Button>
             <Button
               type="button"
               variant="secondary"

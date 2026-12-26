@@ -91,6 +91,12 @@ test.describe('a custom track under a seeded circuit\'s name', () => {
     }
   });
 
+  test('has an answer for a name that is only part of many circuits', async () => {
+    for (const typed of ['a', 'e', 'r']) {
+      await expect(findSeededCircuitByName(client, rider!.id, typed), typed).resolves.toEqual({ status: 'absent' });
+    }
+  });
+
   test('is not answered by a custom track, the rider\'s own or another rider\'s', async () => {
     const admin = createTestAdminClient();
     const roadAmerica = await seededTrack('Road America');
@@ -114,10 +120,10 @@ test.describe('a custom track under a seeded circuit\'s name', () => {
 
   test('asks about a new name and about a rename onto one, and not about a name the track keeps', async () => {
     const roadAmerica = await seededTrack('Road America');
-    const question = { kind: 'known_circuit', circuit: { id: roadAmerica.id, name: 'Road America', location: 'Plymouth, Wisconsin' } };
+    const question = { circuit: { id: roadAmerica.id, name: 'Road America', location: 'Plymouth, Wisconsin' } };
 
-    await expect(askBeforeSavingTrackName(client, rider!.id, 'road america')).resolves.toEqual(question);
-    await expect(askBeforeSavingTrackName(client, rider!.id, 'Road America', 'My Local Track')).resolves.toEqual(question);
+    await expect(askBeforeSavingTrackName(client, rider!.id, 'road america')).resolves.toMatchObject({ ok: false, question });
+    await expect(askBeforeSavingTrackName(client, rider!.id, 'Road America', 'My Local Track')).resolves.toMatchObject({ ok: false, question });
     await expect(askBeforeSavingTrackName(client, rider!.id, 'ROAD AMERICA', 'Road America')).resolves.toBeNull();
     await expect(askBeforeSavingTrackName(client, rider!.id, 'My Other Track', 'My Local Track')).resolves.toBeNull();
   });
