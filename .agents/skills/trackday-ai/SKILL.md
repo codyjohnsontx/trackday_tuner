@@ -354,9 +354,9 @@ setup leaves in `hasManualSessionData` (the function owns which) and
 day-plan inline - so fixing only the formatter left every one of those leaves
 still taking the request out, from inside the same error boundary. `leafText`
 there is the same rule `formatValue` applies, and `normalize` and `parseNumber`
-are defined on it rather than restating it. **What hid this is the `||` chain in
-`hasManualSessionData`: it reads `notes` first, so any session carrying a note
-short-circuits before a setup leaf is touched** - a harness whose fixture has
+are defined on it rather than restating it. **What hid this is the short-circuit in
+`hasManualSessionData`: it checks `notes` first, so any session carrying a note
+returns before a setup leaf reaches `leafText`** - a harness whose fixture has
 notes reports green over the whole class.
 **Each route has a route-level test, and THE TWO REACH DIFFERENT DEPTHS - read
 this before trusting either as cover.**
