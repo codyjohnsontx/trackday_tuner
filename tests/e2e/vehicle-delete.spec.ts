@@ -164,4 +164,52 @@ test.describe('deleting a vehicle', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'This vehicle could not be found.' })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/garage/${vehicleId}/edit$`));
   });
+
+  // The bike is gone, so its edit form, its delete and its handover could only
+  // fail. Storage cannot be made to refuse on demand here, so the bike goes from
+  // under the page and the action's own answer has only its result swapped.
+  test('leaves only the way back once the bike is gone with a photo removal unconfirmed', async ({ page }) => {
+    const vehicleId = await plantVehicle(rider!.id);
+    const admin = createTestAdminClient();
+    expectRows(
+      await admin.from('service_books').insert({ vehicle_id: vehicleId }).select('id'),
+      'planting the service book',
+    );
+
+    await signInWith(page, rider!.email, rider!.password);
+    await gotoPage(page, `/garage/${vehicleId}/edit`);
+    await expect(page.getByRole('link', { name: 'Hand over to a buyer' })).toBeVisible();
+    const deleteButton = await confirmVehicleDelete(page, NICKNAME);
+
+    expect(
+      expectRows(await admin.from('vehicles').delete().eq('id', vehicleId).select('id'), 'deleting the vehicle'),
+    ).toHaveLength(1);
+    let swapped = false;
+    await page.route(`**/garage/${vehicleId}/edit`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      const response = await route.fetch();
+      const answer = await response.text();
+      const body = answer.replace(
+        /\{"ok":false,"error":"[^"]*"\}/,
+        '{"ok":true,"data":{"sessionPhotoCleanupFailed":true}}',
+      );
+      swapped = body !== answer;
+      await route.fulfill({ response, body });
+    });
+    await deleteButton.click();
+
+    const notice = page.getByRole('alert').filter({ hasText: 'Vehicle deleted, photo removal not confirmed' });
+    await expect(notice).toBeVisible();
+    expect(swapped).toBe(true);
+    for (const name of ['Save Changes', 'Delete vehicle']) {
+      await expect(page.getByRole('button', { name })).toHaveCount(0);
+    }
+    await expect(page.getByRole('link', { name: 'Hand over to a buyer' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Edit Vehicle' })).toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('textbox')).toHaveCount(0);
+    await expect(notice).toBeFocused();
+
+    await page.getByRole('link', { name: 'Back to Garage' }).click();
+    await expect(page).toHaveURL(/\/garage$/, { timeout: 20_000 });
+  });
 });

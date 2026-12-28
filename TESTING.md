@@ -128,6 +128,8 @@ once. They need the service-role key and a running app, no `E2E_EMAIL`,
 plus a stack built with the `[storage.buckets.session-photos]` block and
 `20260926002000` and `20260926002100` applied - `supabase start` or `db reset`
 since they were added. It fails rather than skips without them.
+`tests/e2e/vehicle-photo-change.spec.ts` has the same shape too, and needs the
+`[storage.buckets.vehicle-photos]` block instead.
 `tests/e2e/service-book-entry.spec.ts` has the same shape too, and needs the
 service book migrations through `20261013000300` (`save_service_entry`) applied.
 `tests/e2e/service-book-due.spec.ts` needs the same, and logs its session
@@ -278,6 +280,10 @@ assert fails them.
   in `docs/beta-runbook.md` as written there, through the same `psql` helper:
   both functions decided, each one dropped, and each one with its execute
   privilege changed, every change rolled back.
+- `unused-vehicle-photos.spec.ts` runs `scripts/sql/unused-vehicle-photos.sql`
+  through the same helper, in a read-only transaction: used, replaced and
+  deleted bikes' photos, new uploads, file names uploaded through the storage
+  API, addresses it cannot read, open handovers and an empty bucket.
 - `relink-legacy-session-tracks.spec.ts` calls `relink_legacy_session_tracks`
   (`20261004002800`) with the service role over legacy rows it writes straight
   to `sessions`: a name or alias linked to its circuit, a name over an alias, a

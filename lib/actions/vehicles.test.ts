@@ -34,7 +34,13 @@ import {
   VEHICLE_DELETE_FAILED_AFTER_PHOTOS_MESSAGE,
   VEHICLE_DELETE_FAILED_MESSAGE,
   VEHICLE_DELETE_NOT_FOUND_MESSAGE,
+  VEHICLE_DELETE_PHOTO_FAILED_MESSAGE,
   VEHICLE_DELETE_SESSION_PHOTOS_FAILED_MESSAGE,
+  VEHICLE_PHOTO_CHANGED_MESSAGE,
+  VEHICLE_PHOTO_NOT_FOUND_MESSAGE,
+  VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE,
+  VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE,
+  VEHICLE_PHOTO_SAVE_FAILED_MESSAGE,
 } from '@/lib/vehicle-delete';
 import { STORAGE_REMOVE_BATCH_LIMIT } from '@/lib/storage-photo-removal';
 
@@ -73,7 +79,8 @@ type RpcResponse = { data: unknown; error: { message: string; code?: string } | 
  * `rpc` answers the guarded delete; `events` records Storage removals and the
  * delete in the order they happened, so "photos first" is asserted. The admin
  * client shares the same Storage, which is where service book attachments are
- * removed. A bike has no service book unless the test gives it one.
+ * removed. A bike has no service book unless the test gives it one, and the photo
+ * read before the delete is the one the delete returns unless the test says.
  */
 function clientFor(
   tables: Record<string, ReturnType<typeof createQuery>[]>,
@@ -83,8 +90,11 @@ function clientFor(
   })),
   rpcResponse: RpcResponse = { data: { id: 'veh-1', photo_url: null }, error: null },
 ) {
+  const readPhoto = (rpcResponse.data as { photo_url: string | null } | null)?.photo_url ?? null;
   const from = vi.fn((table: string) => {
-    const next = tables[table]?.shift() ?? (table === 'service_books' ? createQuery() : undefined);
+    const next =
+      tables[table]?.shift() ??
+      (table === 'service_books' ? createQuery() : table === 'vehicles' ? vehiclePhotoRead(readPhoto) : undefined);
     if (!next) throw new Error(`unexpected query on ${table}`);
     return next;
   });
@@ -114,6 +124,10 @@ let lastRemove: ReturnType<typeof vi.fn>;
 let lastRpc: ReturnType<typeof vi.fn>;
 let lastEvents: string[] = [];
 
+function vehiclePhotoRead(photoUrl: string | null) {
+  return createQuery({ single: { data: { photo_url: photoUrl }, error: null } });
+}
+
 function baselineCount(count: number) {
   return createQuery({ base: { data: null, error: null, count } });
 }
@@ -132,6 +146,8 @@ function sessionIdPage(count: number, offset = 0) {
 }
 
 const SUPABASE_URL = 'https://project.supabase.co';
+
+const vehiclePhoto = (object: string) => `${SUPABASE_URL}/storage/v1/object/public/vehicle-photos/${object}`;
 
 const sessionPhoto = (object: string) => `${SUPABASE_URL}/storage/v1/object/public/session-photos/${object}`;
 
@@ -500,7 +516,8 @@ describe('vehicles actions', () => {
         expect.any(Error),
         expect.objectContaining({ bucket: 'session-photos', object: 'user-1/sess-0.jpg', vehicleId: 'veh-1' }),
       );
-      expect(revalidatePath).toHaveBeenCalledWith('/garage');
+      // Revalidating would re-render the edit page, which redirects without the bike.
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
   });
 
@@ -715,7 +732,7 @@ describe('vehicles actions', () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("removes the bike's own photo from the public bucket once the row is gone", async () => {
+  it("removes the bike's own photo from the public bucket before the row", async () => {
     vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
     clientFor(
       { sessions: [sessionIdPage(0)], vehicle_baselines: [baselineCount(0)], ...aiRecords() },
@@ -732,7 +749,7 @@ describe('vehicles actions', () => {
     const result = await deleteVehicle('veh-1', 0);
 
     expect(result).toEqual({ ok: true, data: { sessionPhotoCleanupFailed: false } });
-    expect(lastEvents).toEqual(['delete vehicle', 'storage vehicle-photos', 'remove 1']);
+    expect(lastEvents).toEqual(['storage vehicle-photos', 'remove 1', 'delete vehicle']);
     expect(lastRemove).toHaveBeenCalledWith(['user-1/1700_my bike.jpg']);
     expect(reportError).not.toHaveBeenCalled();
   });
@@ -757,28 +774,105 @@ describe('vehicles actions', () => {
     );
   });
 
-  it("keeps the delete and reports the bike's own photo when storage refuses to remove it", async () => {
-    // The bike's own photo is unchanged by the session-photo ordering: it is
-    // still removed after the row, and a failure is reported, not undone.
+  it("keeps the bike when storage refuses to remove the bike's own photo", async () => {
     vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
     clientFor(
       { sessions: [sessionIdPage(0)], vehicle_baselines: [baselineCount(0)], ...aiRecords() },
       vi.fn(async () => ({ data: null, error: { message: 'storage down' } })),
-      {
-        data: { id: 'veh-1', photo_url: `${SUPABASE_URL}/storage/v1/object/public/vehicle-photos/user-1/1700.jpg` },
-        error: null,
-      },
+      { data: { id: 'veh-1', photo_url: vehiclePhoto('user-1/1700.jpg') }, error: null },
     );
 
     const result = await deleteVehicle('veh-1', 0);
 
-    expect(result).toEqual({ ok: true, data: { sessionPhotoCleanupFailed: false } });
+    expect(result).toEqual({ ok: false, error: VEHICLE_DELETE_PHOTO_FAILED_MESSAGE });
+    expect(lastRpc).not.toHaveBeenCalled();
     expect(reportError).toHaveBeenCalledWith(
       'vehicle-photo-delete',
       expect.any(Error),
       expect.objectContaining({ bucket: 'vehicle-photos', object: 'user-1/1700.jpg', vehicleId: 'veh-1' }),
     );
-    expect(revalidatePath).toHaveBeenCalledWith('/garage');
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("does not tell the rider nothing was removed once the bike's own photo is gone and the delete fails", async () => {
+    vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
+    clientFor(
+      {
+        sessions: [sessionIdPage(0)],
+        vehicle_baselines: [baselineCount(0)],
+        ...aiRecords(),
+        vehicles: [vehiclePhotoRead(vehiclePhoto('user-1/1700.jpg'))],
+      },
+      undefined,
+      { data: null, error: { message: 'Delete failed', code: '42501' } },
+    );
+
+    const result = await deleteVehicle('veh-1', 0);
+
+    expect(result).toEqual({ ok: false, error: VEHICLE_DELETE_FAILED_AFTER_PHOTOS_MESSAGE });
+    expect(lastEvents).toEqual(['storage vehicle-photos', 'remove 1', 'delete vehicle']);
+  });
+
+  it('also removes a photo swapped onto the bike while it was being deleted', async () => {
+    vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
+    clientFor(
+      {
+        sessions: [sessionIdPage(0)],
+        vehicle_baselines: [baselineCount(0)],
+        ...aiRecords(),
+        vehicles: [vehiclePhotoRead(vehiclePhoto('user-1/old.jpg'))],
+      },
+      undefined,
+      { data: { id: 'veh-1', photo_url: vehiclePhoto('user-1/new.jpg') }, error: null },
+    );
+
+    const result = await deleteVehicle('veh-1', 0);
+
+    expect(result).toEqual({ ok: true, data: { sessionPhotoCleanupFailed: false } });
+    expect(lastRemove.mock.calls).toEqual([[['user-1/old.jpg']], [['user-1/new.jpg']]]);
+  });
+
+  it('says so when a photo swapped onto the bike mid-delete cannot be removed', async () => {
+    vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
+    clientFor(
+      {
+        sessions: [sessionIdPage(0)],
+        vehicle_baselines: [baselineCount(0)],
+        ...aiRecords(),
+        vehicles: [vehiclePhotoRead(vehiclePhoto('user-1/old.jpg'))],
+      },
+      vi.fn(async (paths: string[]) =>
+        paths.includes('user-1/new.jpg')
+          ? { data: null, error: { message: 'storage down' } }
+          : { data: paths.map((name) => ({ name })), error: null },
+      ),
+      { data: { id: 'veh-1', photo_url: vehiclePhoto('user-1/new.jpg') }, error: null },
+    );
+
+    expect(await deleteVehicle('veh-1', 0)).toEqual({ ok: true, data: { sessionPhotoCleanupFailed: true } });
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(reportError).toHaveBeenCalledWith(
+      'vehicle-photo-delete',
+      expect.any(Error),
+      expect.objectContaining({ object: 'user-1/new.jpg', vehicleId: 'veh-1' }),
+    );
+  });
+
+  it("removes nothing when the bike's photo cannot be read", async () => {
+    vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
+    clientFor({
+      sessions: [photoSessionPage(1)],
+      session_laps: lapCounts(1),
+      vehicle_baselines: [baselineCount(0)],
+      ...aiRecords(),
+      vehicles: [createQuery({ single: { data: null, error: { message: 'boom' } } })],
+    });
+
+    const result = await deleteVehicle('veh-1', 1);
+
+    expect(result).toEqual({ ok: false, error: VEHICLE_DELETE_FAILED_MESSAGE });
+    expect(lastRemove).not.toHaveBeenCalled();
+    expect(lastRpc).not.toHaveBeenCalled();
   });
 
   it('reports a failure when the delete matched no vehicle', async () => {
@@ -831,5 +925,232 @@ describe('vehicles actions', () => {
       expect.any(Error),
       expect.objectContaining({ reason: '42501', table: 'vehicles' }),
     );
+  });
+
+  describe("changing a bike's photo", () => {
+    const OLD = 'user-1/old.jpg';
+    const NEW = 'user-1/new.jpg';
+    type Row = { id: string; user_id: string; nickname: string; photo_url: string | null };
+    type Failure = 'refused' | 'answer lost';
+
+    /**
+     * One bike and the public bucket, holding real state, so a test asks what is
+     * left behind rather than which calls were made. `writes` and `removes` fail
+     * the calls in order: `refused` changes nothing, `answer lost` does the work
+     * and reports an error anyway.
+     */
+    function garage({
+      photo = OLD as string | null,
+      writes = [] as (Failure | null)[],
+      removes = [] as (Failure | null)[],
+      reads = [] as (Failure | null)[],
+      beforeWrite = (() => {}) as (row: Row) => void,
+      exists = true,
+    } = {}) {
+      vi.mocked(getRealUser).mockResolvedValue({ id: 'user-1' } as never);
+      const row: Row = { id: 'veh-1', user_id: 'user-1', nickname: 'R6', photo_url: photo && vehiclePhoto(photo) };
+      const bucket = new Set([OLD, NEW]);
+      const events: string[] = [];
+
+      const from = () => {
+        let values: Partial<Row> | null = null;
+        const filters: [keyof Row, unknown][] = [];
+        const query = {
+          select: () => query,
+          update: (next: Partial<Row>) => {
+            values = next;
+            return query;
+          },
+          eq: (column: keyof Row, value: unknown) => {
+            filters.push([column, value]);
+            return query;
+          },
+          is: (column: keyof Row, value: unknown) => query.eq(column, value),
+          maybeSingle: async () => {
+            const failure = (values ? writes : reads).shift() ?? null;
+            if (values) beforeWrite(row);
+            const matches = exists && filters.every(([column, value]) => row[column] === value);
+            if (values) events.push('write');
+            if (failure !== 'refused' && matches && values) Object.assign(row, values);
+            if (failure) return { data: null, error: { message: 'database down' } };
+            return { data: matches ? { ...row } : null, error: null };
+          },
+          single: () => query.maybeSingle(),
+        };
+        return query;
+      };
+      const remove = async (paths: string[]) => {
+        events.push(`remove ${paths.join()}`);
+        const failure = removes.shift() ?? null;
+        if (failure === 'refused') return { data: null, error: { message: 'storage down' } };
+        const gone = paths.filter((path) => bucket.delete(path));
+        if (failure) return { data: null, error: { message: 'timed out' } };
+        return { data: gone.map((name) => ({ name })), error: null };
+      };
+      vi.mocked(createClient).mockResolvedValue({ from, storage: { from: () => ({ remove }) } } as never);
+      return { row, bucket, events };
+    }
+
+    const replace = () => updateVehicle('veh-1', { nickname: 'R6 Cup', photo_url: vehiclePhoto(NEW) });
+    const clear = () => updateVehicle('veh-1', { nickname: 'R6 Cup', photo_url: null });
+
+    it('replaces: the old photo is removed before the bike moves to the new one', async () => {
+      const { row, bucket, events } = garage();
+
+      const result = await replace();
+
+      expect(result).toMatchObject({ ok: true, data: { nickname: 'R6 Cup', photo_url: vehiclePhoto(NEW) } });
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect([...bucket]).toEqual([NEW]);
+      expect(events).toEqual([`remove ${OLD}`, 'write']);
+      expect(reportError).not.toHaveBeenCalled();
+    });
+
+    it('replaces: a first photo removes nothing', async () => {
+      const { row, events } = garage({ photo: null });
+
+      expect((await replace()).ok).toBe(true);
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect(events).toEqual(['write']);
+    });
+
+    it('replaces: saves nothing when storage will not remove the old photo, and a retry finishes', async () => {
+      const { row, bucket, events } = garage({ removes: ['refused'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE });
+      expect(row).toMatchObject({ nickname: 'R6', photo_url: vehiclePhoto(OLD) });
+      expect([...bucket]).toEqual([OLD]);
+      expect(events).not.toContain('write');
+
+      // The form uploads again on every try.
+      bucket.add(NEW);
+      expect((await replace()).ok).toBe(true);
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect([...bucket]).toEqual([NEW]);
+    });
+
+    it('replaces: a retry finishes after a removal whose answer was lost', async () => {
+      const { row, bucket } = garage({ removes: ['answer lost'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE });
+      expect([...bucket]).toEqual([]);
+
+      bucket.add(NEW);
+      expect((await replace()).ok).toBe(true);
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect([...bucket]).toEqual([NEW]);
+    });
+
+    it('replaces: reports a new photo it could not take back', async () => {
+      const { row } = garage({ removes: ['refused', 'refused'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE });
+      expect(row.photo_url).toBe(vehiclePhoto(OLD));
+      expect(reportError).toHaveBeenCalledWith(
+        'vehicle-photo-delete',
+        expect.any(Error),
+        expect.objectContaining({ object: NEW, vehicleId: 'veh-1' }),
+      );
+    });
+
+    it('replaces: reports the new photo when it cannot tell whether the bike uses it', async () => {
+      const { bucket } = garage({ writes: ['refused'], reads: [null, 'refused'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE });
+      expect([...bucket]).toEqual([NEW]);
+      expect(reportError).toHaveBeenLastCalledWith(
+        'vehicle-photo-update',
+        expect.any(Error),
+        expect.objectContaining({ newPhoto: vehiclePhoto(NEW), vehicleId: 'veh-1' }),
+      );
+    });
+
+    it('replaces: drops the new photo when the database refuses, and a retry finishes', async () => {
+      const { row, bucket } = garage({ writes: ['refused'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE });
+      expect(row).toMatchObject({ nickname: 'R6', photo_url: vehiclePhoto(OLD) });
+      expect([...bucket]).toEqual([]);
+      expect(revalidatePath).not.toHaveBeenCalled();
+
+      bucket.add(NEW);
+      expect((await replace()).ok).toBe(true);
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect([...bucket]).toEqual([NEW]);
+    });
+
+    it('replaces: keeps the new photo when the save landed but its answer was lost', async () => {
+      const { row, bucket } = garage({ writes: ['answer lost'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE });
+      expect(row.photo_url).toBe(vehiclePhoto(NEW));
+      expect([...bucket]).toEqual([NEW]);
+    });
+
+    it('replaces: drops the new photo when the bike could not be read first', async () => {
+      const { row, bucket, events } = garage({ reads: ['refused'] });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_MESSAGE });
+      expect(row.photo_url).toBe(vehiclePhoto(OLD));
+      expect([...bucket]).toEqual([OLD]);
+      expect(events).toEqual([`remove ${NEW}`]);
+    });
+
+    it('replaces: refuses when another tab changed the photo first', async () => {
+      const { row, bucket } = garage({
+        beforeWrite: (stored) => {
+          stored.photo_url = vehiclePhoto('user-1/other-tab.jpg');
+        },
+      });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_CHANGED_MESSAGE });
+      expect(row.photo_url).toBe(vehiclePhoto('user-1/other-tab.jpg'));
+      expect(bucket.has(NEW)).toBe(false);
+    });
+
+    it('replaces: drops the new photo when the bike is gone', async () => {
+      const { bucket } = garage({ exists: false });
+
+      expect(await replace()).toEqual({ ok: false, error: VEHICLE_PHOTO_NOT_FOUND_MESSAGE });
+      expect(bucket.has(NEW)).toBe(false);
+    });
+
+    it('clears: the photo is removed before the bike is saved without it', async () => {
+      const { row, bucket, events } = garage();
+
+      expect((await clear()).ok).toBe(true);
+      expect(row).toMatchObject({ nickname: 'R6 Cup', photo_url: null });
+      expect(bucket.has(OLD)).toBe(false);
+      expect(events).toEqual([`remove ${OLD}`, 'write']);
+    });
+
+    it('clears: changes nothing when storage will not remove the photo', async () => {
+      const { row, bucket, events } = garage({ removes: ['refused'] });
+
+      expect(await clear()).toEqual({ ok: false, error: VEHICLE_PHOTO_REMOVE_FAILED_MESSAGE });
+      expect(row).toMatchObject({ nickname: 'R6', photo_url: vehiclePhoto(OLD) });
+      expect(bucket.has(OLD)).toBe(true);
+      expect(events).not.toContain('write');
+    });
+
+    it('clears: says the photo is gone when the database refuses, and a retry finishes', async () => {
+      const { row, bucket } = garage({ writes: ['refused'] });
+
+      expect(await clear()).toEqual({ ok: false, error: VEHICLE_PHOTO_SAVE_FAILED_AFTER_PHOTO_MESSAGE });
+      expect(bucket.has(OLD)).toBe(false);
+
+      expect((await clear()).ok).toBe(true);
+      expect(row.photo_url).toBeNull();
+    });
+
+    it('leaves the photo alone when the save does not mention it, or names the same one', async () => {
+      const { row, bucket, events } = garage();
+
+      expect((await updateVehicle('veh-1', { nickname: 'Renamed' })).ok).toBe(true);
+      expect((await updateVehicle('veh-1', { nickname: 'Again', photo_url: vehiclePhoto(OLD) })).ok).toBe(true);
+      expect(row).toMatchObject({ nickname: 'Again', photo_url: vehiclePhoto(OLD) });
+      expect(bucket.has(OLD)).toBe(true);
+      expect(events).toEqual(['write', 'write']);
+    });
   });
 });

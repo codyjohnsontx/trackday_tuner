@@ -124,6 +124,32 @@ outside the migrations and needs a decision rather than a paste: a
 lock down is a grant that never ran, and a trigger on `auth.users` that no
 migration names fires alongside the one that does.
 
+### List stored bike photos nothing uses
+
+`scripts/sql/unused-vehicle-photos.sql` lists the objects in the public
+`vehicle-photos` bucket that no bike or session points at, with their size. It
+is one read-only `select` and deletes nothing. It does read application rows
+(the photo addresses and open handovers) and the bucket's object list.
+
+**The result is private.** A path holds a rider's account id and the name of
+the file they picked. Do not paste the result, or a path from it, into an issue
+or a pull request.
+
+1. Paste the file into the hosted SQL editor, run as `postgres`, with the row
+   limit set to **No limit**. The three count rows come last, so a result
+   without them was cut short.
+2. Read the `result` column:
+   - `leftover` - no use found, and stored more than a day ago.
+   - `check by hand` - a use could not be ruled out, and `note` says why. Do not
+     treat it as a leftover.
+   - `total: leftover` and `total: check by hand` - how many, and their size.
+   - `left out: newer than a day` - counted but not listed, because an upload
+     may still be on its way to its bike.
+
+An error naming a missing table or column means the session photo or handover
+migration has not been applied, so there is no answer yet. Run it again before
+acting on an older result: a bike can start using a photo at any time.
+
 ### Before applying the profiles trigger: confirm the hosted table takes its insert
 
 `20260816001200` puts a `profiles` insert on the path of **every** signup,
@@ -1133,7 +1159,8 @@ a delete succeeds the website removes that path once more for every session it
 deleted, which catches a phone upload that landed during the delete without
 changing `photo_url` - a replacement under the same URL, or a first photo on a
 session that had none. That second removal is best effort: a failure is
-reported and the delete stands. It cannot see an upload that finishes after it,
+reported and the delete stands, and after a bike delete the rider is also told
+a photo may still be online. It cannot see an upload that finishes after it,
 so the mobile app carries the other half: upload with upsert to that path, then
 set `photo_url`, and if that update affects zero rows - the session is gone -
 remove the object it just uploaded.
@@ -1290,13 +1317,13 @@ commit;
 
 `20260926002100` adds `public.delete_vehicle_if_sessions_unchanged(uuid, jsonb)`,
 which `deleteVehicle` calls instead of a plain delete. The website removes the
-photos of every session on the bike first, then calls it with the sessions it
-read; the function locks the bike and those sessions, and deletes only if they
-are still exactly those - a session, or a photo under a new URL, synced from a
-phone in between raises `TT409`, the bike stays, and the rider is asked to
-reload. A photo uploaded to a session's existing path does not change its URL
-and passes; the website removes every cascaded session's path again after the
-delete for that case (see the section above). It is
+photos of every session on the bike, and the bike's own, first, then calls it
+with the sessions it read; the function locks the bike and those sessions, and
+deletes only if they are still exactly those - a session, or a session photo
+under a new URL, synced from a phone in between raises `TT409`, the bike stays,
+and the rider is asked to reload. A photo uploaded to a session's existing path
+does not change its URL and passes; the website removes every cascaded session's
+path again after the delete for that case (see the section above). It is
 `security invoker`, so RLS applies as for any rider query. Apply it right after
 "Apply session photos by hand", and before merging the pull request that adds
 it: without it every bike delete fails.
