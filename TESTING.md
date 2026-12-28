@@ -116,7 +116,7 @@ spec rather than skipping it - on `20260901001400` alone the calls naming
 saves a count comparison lets through, and they were watched failing against one
 wearing this same signature.
 `tests/e2e/session-delete.spec.ts`, `tests/e2e/vehicle-delete.spec.ts`,
-`tests/e2e/track-recent-sessions.spec.ts` and
+`tests/e2e/track-recent-sessions.spec.ts`, `tests/e2e/track-name-question.spec.ts` and
 `tests/e2e/session-lap-visibility.spec.ts` each sign in as a throwaway rider from
 `createThrowawayRider` (`tests/e2e/helpers/throwaway-rider.ts`), because they
 count or delete rows and the shared account is signed into by six projects at
