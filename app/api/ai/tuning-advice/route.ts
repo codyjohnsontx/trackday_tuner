@@ -517,6 +517,7 @@ export async function POST(request: Request) {
       advice: result.advice,
       fallbackDataUsed: prepared.fallbackDataUsed,
       validSessionIds: prepared.allowedSessionIds,
+      loggedData: prepared.loggedData,
     });
     // AFTER the policy, deliberately. `buildRefusalAdvice` builds a fresh object
     // on every force_refusal path, so stamping before this would drop the

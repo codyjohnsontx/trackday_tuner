@@ -671,3 +671,71 @@ describe('actionable prose in an empty plan', () => {
   });
 });
 
+
+describe('evaluateAdvicePolicy with nothing logged', () => {
+  const BLANK = '11111111-1111-4111-8111-111111111111';
+  const LOGGED = '22222222-2222-4222-8222-222222222222';
+  const citing = (id: string) => [{ label: 'Session', detail: 'From that session.', source_session_id: id }];
+
+  function evaluate(
+    overrides: Partial<AdviceResponse>,
+    loggedData: { hasData: boolean; sessionIds: string[] } | undefined = { hasData: false, sessionIds: [LOGGED] },
+  ) {
+    const advice = buildAdvice(overrides);
+    return evaluateAdvicePolicy({
+      advice,
+      fallbackDataUsed: advice.data_used,
+      validSessionIds: [BLANK, LOGGED],
+      loggedData,
+    });
+  }
+
+  it.each(['medium', 'high'] as const)('serves %s confidence as low when only general sources are cited', (confidence) => {
+    const result = evaluate({ confidence });
+    expect(result.decision).toBe('downgrade_confidence');
+    expect(result.violations).toContain('no_session_data');
+    expect(result.advice.confidence).toBe('low');
+    expect(result.advice.recommended_changes).toHaveLength(1);
+  });
+
+  it('does not let a citation of the blank session lift the answer', () => {
+    expect(evaluate({ personal_evidence: citing(BLANK) }).advice.confidence).toBe('low');
+  });
+
+  it('does not trust the data_used the model claims for itself', () => {
+    const data_used = { manual: true, weather: true, history: true, feedback: true, lap_data: true, telemetry: true };
+    expect(evaluate({ confidence: 'high', data_used }).advice.confidence).toBe('low');
+  });
+
+  it('keeps the confidence of an answer that cites a session holding data', () => {
+    const result = evaluate({ personal_evidence: citing(LOGGED) });
+    expect(result.decision).toBe('allow');
+    expect(result.advice.confidence).toBe('medium');
+  });
+
+  it('records nothing for an answer that was already low', () => {
+    const result = evaluate({ confidence: 'low' });
+    expect(result.decision).toBe('allow');
+    expect(result.violations).toEqual([]);
+  });
+
+  it('still refuses an unsafe change rather than serving it at low confidence', () => {
+    const result = evaluate({
+      recommended_changes: [
+        { component: 'front_tire_pressure', direction: 'decrease', magnitude: '6 psi', reason: 'Too much.' },
+      ],
+    });
+    expect(result.decision).toBe('force_refusal');
+  });
+
+  it.each(['low', 'medium', 'high'] as const)('leaves a %s answer over real data exactly as it was', (confidence) => {
+    const overrides = { confidence, personal_evidence: citing(LOGGED) };
+    const advice = buildAdvice(overrides);
+    const before = evaluateAdvicePolicy({
+      advice,
+      fallbackDataUsed: advice.data_used,
+      validSessionIds: [BLANK, LOGGED],
+    });
+    expect(evaluate(overrides, { hasData: true, sessionIds: [LOGGED] })).toEqual(before);
+  });
+});

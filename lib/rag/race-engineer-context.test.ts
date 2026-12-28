@@ -188,8 +188,8 @@ describe('the setup jsonb a rider can actually have stored', () => {
       rear: { ...baseSession.tires.rear, pressure: '' },
     },
     suspension: {
-      front: { ...baseSession.suspension.front, rebound: '' },
-      rear: { ...baseSession.suspension.rear, rebound: '' },
+      front: { preload: '', compression: '', rebound: '', direction: 'out' },
+      rear: { preload: '', compression: '', rebound: '', direction: 'out' },
     },
   } as unknown as Session;
 
@@ -254,6 +254,42 @@ describe('the setup jsonb a rider can actually have stored', () => {
     ],
   ])('reads manual data off a session with %s', (_label, partial, expected) => {
     expect(hasManualSessionData({ ...noManualText, ...partial } as Session)).toBe(expected);
+  });
+
+  it.each([
+    ['front preload', { suspension: { front: { preload: '4' } } }],
+    ['front compression', { suspension: { front: { compression: '10' } } }],
+    ['rear preload', { suspension: { rear: { preload: '6' } } }],
+    ['rear compression', { suspension: { rear: { compression: '12' } } }],
+    ['sag', { extra_modules: { geometry: { sag_front: '35' } } }],
+    ['front camber', { alignment: { front_camber: '-2.5' } }],
+    ['rear camber', { alignment: { rear_camber: '-2.5' } }],
+    ['front toe', { alignment: { front_toe: '-2.5' } }],
+    ['rear toe', { alignment: { rear_toe: '-2.5' } }],
+    ['caster', { alignment: { caster: '-2.5' } }],
+    ['front sprocket', { extra_modules: { drivetrain: { front_sprocket: '15' } } }],
+    ['rear sprocket', { extra_modules: { drivetrain: { rear_sprocket: '15' } } }],
+    ['chain length', { extra_modules: { drivetrain: { chain_length: '15' } } }],
+    ['wing angle', { extra_modules: { aero: { wing_angle: '4' } } }],
+    ['splitter setting', { extra_modules: { aero: { splitter_setting: '4' } } }],
+    ['rake', { extra_modules: { aero: { rake: '4' } } }],
+  ])('counts a session whose only logged setting is %s', (_label, partial) => {
+    expect(hasManualSessionData({ ...noManualText, ...partial } as unknown as Session)).toBe(true);
+  });
+
+  it('does not count a tire brand or compound on its own', () => {
+    const end = { brand: 'Pirelli', compound: 'SC1', pressure: '' };
+    const tires = { front: end, rear: end, condition: 'scrubbed' };
+    expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
+  });
+
+  it('does not count a hot pressure on its own, which no prompt prints', () => {
+    const tires = { front: { pressure: '', hot_pressure: '34' }, rear: { pressure: '', hot_pressure: '32' } };
+    expect(hasManualSessionData({ ...noManualText, tires } as unknown as Session)).toBe(false);
+  });
+
+  it('does not count the suspension direction, which the form stores by default', () => {
+    expect(hasManualSessionData(noManualText)).toBe(false);
   });
 
   /**

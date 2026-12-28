@@ -733,6 +733,7 @@ export async function POST(request: Request) {
       advice: result.advice,
       fallbackDataUsed: prepared.fallbackDataUsed,
       validSessionIds: prepared.allowedSessionIds,
+      loggedData: prepared.loggedData,
       // A morning plan whose right answer is "run your baseline and check hot
       // pressures" recommends no change, and the day-plan prompt says so
       // explicitly. Every other policy check still applies, including the
