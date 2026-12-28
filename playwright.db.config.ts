@@ -17,6 +17,9 @@ import { nonLocalSupabaseUrlReason } from './tests/db/helpers/local-stack';
  * reach by accident: without a stack to talk to, this config refuses to run
  * rather than letting every spec skip itself. It also refuses any stack that is
  * not on loopback, since the specs create and delete riders.
+ *
+ * One worker: `vehicle-owner.spec.ts` runs a migration that holds exclusive
+ * locks on tables the other specs write until it rolls back.
  */
 loadEnvConfig(process.cwd());
 
@@ -36,6 +39,7 @@ export default defineConfig({
   testDir: './tests/db',
   timeout: 60_000,
   fullyParallel: false,
+  workers: 1,
   retries: 0,
   reporter: 'list',
   projects: [{ name: 'database' }],

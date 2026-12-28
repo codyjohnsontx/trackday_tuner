@@ -496,7 +496,21 @@ with expected(ordinality, migration, object_kind, object_name, present) as (valu
       and (select md5(p.prosrc) = 'f0381d69193d09359802464d0d1f7444' from pg_proc p where p.oid = to_regprocedure('public.create_session_with_laps(uuid,jsonb,jsonb,jsonb)'))
       and (select md5(p.prosrc) = 'c15fd7d406e3dd73ed479ef21d7c83e4' from pg_proc p where p.oid = to_regprocedure('public.save_service_entry(uuid,uuid,jsonb,jsonb,jsonb)'))
       and (select md5(p.prosrc) = '52a88f0325d65d966e5c3b9b9729869b' from pg_proc p where p.oid = to_regprocedure('public.reserve_service_attachment(uuid,uuid,text,text,integer)'))
-      and (select md5(p.prosrc) = 'fa38d6b1c35fb73180e79e293aa05b19' from pg_proc p where p.oid = to_regprocedure('public.confirm_service_attachment(uuid)')))
+      and (select md5(p.prosrc) = 'fa38d6b1c35fb73180e79e293aa05b19' from pg_proc p where p.oid = to_regprocedure('public.confirm_service_attachment(uuid)'))),
+  -- Each record and its vehicle have one owner: every one of the eight tables
+  -- with both a user_id and a vehicle_id references vehicles by the pair,
+  -- validated and cascading, and by no other key.
+  (37, '20261224000700_child_records_share_vehicle_owner', 'foreign keys',
+      'the <table>_vehicle_owner_fkey keys to public.vehicles (id, user_id)',
+      (select bool_and(1 = (
+                 select count(*) from pg_constraint k
+                  where k.contype = 'f' and k.confrelid = to_regclass('public.vehicles') and k.conrelid = to_regclass('public.' || t.name))
+               and exists (
+                 select 1 from pg_constraint k
+                  where k.contype = 'f' and k.confrelid = to_regclass('public.vehicles') and k.conrelid = to_regclass('public.' || t.name)
+                    and pg_get_constraintdef(k.oid) like 'FOREIGN KEY (vehicle_id, user_id) REFERENCES %vehicles(id, user_id) ON DELETE CASCADE'))
+         from unnest(array['sessions', 'vehicle_baselines', 'session_changes', 'session_feedback',
+                           'ai_recommendations', 'race_engineer_memory', 'telemetry_summaries', 'product_events']) t(name)))
 )
 select ordinality as "#",
        migration,
