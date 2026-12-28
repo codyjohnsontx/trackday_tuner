@@ -51,13 +51,22 @@ test.describe('a session with no track', () => {
   test.skip(!hasServiceRole(), 'SUPABASE_SERVICE_ROLE_KEY is required to assert nothing was stored');
 
   let createdVehicleId: string | null = null;
+  let createdTrackName: string | null = null;
 
   test.afterEach(async () => {
-    if (!createdVehicleId) return;
-    // `sessions.vehicle_id` cascades, so removing the vehicle removes every
-    // session this run logged against it, named or not.
-    await createTestAdminClient().from('vehicles').delete().eq('id', createdVehicleId);
-    createdVehicleId = null;
+    const admin = createTestAdminClient();
+    if (createdVehicleId) {
+      // `sessions.vehicle_id` cascades, so removing the vehicle removes every
+      // session this run logged against it, named or not.
+      await admin.from('vehicles').delete().eq('id', createdVehicleId);
+      createdVehicleId = null;
+    }
+    if (createdTrackName) {
+      // The cascade only reaches sessions, so the track goes separately. Its name
+      // carries the run id, so this matches no other run's row.
+      await admin.from('tracks').delete().eq('name', createdTrackName);
+      createdTrackName = null;
+    }
   });
 
   test('is refused by the form, and saves once the circuit is named', async ({ page }, testInfo) => {
@@ -100,6 +109,7 @@ test.describe('a session with no track', () => {
 
     // Name the circuit and the same save goes through.
     const trackName = `PW Required Circuit ${runId}`;
+    createdTrackName = trackName;
     await expect(async () => {
       await trackField.fill(trackName);
       await expect(trackField).toHaveValue(trackName);
@@ -110,10 +120,6 @@ test.describe('a session with no track', () => {
     const { data: saved } = await sessionsForVehicle();
     expect(saved).toHaveLength(1);
     expect(saved![0].track_name).toBe(trackName);
-
-    // The track row this run created follows its vehicle out - the cascade only
-    // reaches sessions.
-    await admin.from('tracks').delete().eq('name', trackName);
   });
 
   test('says what a session logged before the field was required is missing', async ({
