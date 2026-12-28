@@ -56,7 +56,9 @@ field or the messages together with the session ids the policy may accept
 with the prompt, derived from the same object. The collectors, id collectors,
 drop and builders are private to that file, and each printed window
 (`DAY_PLAN_SESSION_LIMIT`, `RECENT_FEEDBACK_LIMIT`, `RECENT_RECOMMENDATION_LIMIT`)
-is cut once, before the screen. A route consumes what `prepare*` returns and
+is cut once, before the screen. A value printed cut short (similar-session and
+outcome notes, telemetry metrics) is screened as that same cut string, through one
+helper the formatter and the collector share. A route consumes what `prepare*` returns and
 hands it to `generateAdvice` (`lib/rag/advice.ts`); a new AI route gets a
 `prepare*` of its own rather than calling a collector. Two collectors rather than
 one shared list is still the design - each is derived from its own prompt's

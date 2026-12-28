@@ -25,7 +25,13 @@ import {
   withDegradedContextPrefix,
   type RaceEngineerContext,
 } from '@/lib/rag/race-engineer-context';
-import type { CreateSessionEnvironmentInput, Session, SessionEnvironment, Vehicle } from '@/types';
+import type {
+  CreateSessionEnvironmentInput,
+  Session,
+  SessionEnvironment,
+  TelemetrySummary,
+  Vehicle,
+} from '@/types';
 import { storedLeafText } from '@/lib/stored-session';
 import { truncateAtWordBoundary } from '@/lib/utils';
 import { riderDateOfTimestamp } from '@/lib/local-date';
@@ -118,6 +124,24 @@ function windowContext(context: RaceEngineerContext): RaceEngineerContext {
 const DATA_TAG_PATTERN = /<\/?(?:user_data|session_data|knowledge)>/gi;
 function sanitizeFreeText(value: string): string {
   return value.replace(DATA_TAG_PATTERN, (match) => match.replace(/</g, '\u2039').replace(/>/g, '\u203a'));
+}
+
+// THE STORED TEXT THE PROMPT PRINTS CUT SHORT. The formatter and the rider-text
+// collector both take these three values from the two functions below, so the
+// screen reads the string the model is sent. Screening the full value refused
+// requests over text past the cut, and could also miss what the cut makes: a
+// word cut short can match where the whole word does not.
+const CONTEXT_NOTES_MAX_CHARS = 220;
+const TELEMETRY_METRICS_MAX_CHARS = 700;
+
+/** The notes of a similar session or a saved outcome, as the prompt prints them. */
+function contextNotesForPrompt(notes: string): string {
+  return sanitizeFreeText(truncateAtWordBoundary(notes.trim(), CONTEXT_NOTES_MAX_CHARS));
+}
+
+/** The telemetry metrics as the prompt prints them: JSON, cut to length. */
+function telemetryMetricsForPrompt(metrics: TelemetrySummary['metrics']): string {
+  return sanitizeFreeText(truncateAtWordBoundary(JSON.stringify(metrics), TELEMETRY_METRICS_MAX_CHARS));
 }
 
 /**
@@ -381,7 +405,7 @@ function formatRaceEngineerContext(context: RaceEngineerContext | null | undefin
       lines.push(`    [${idx + 1}] session_id=${item.session.id} date=${item.session.date} track=${formatValue(item.session.track_name)} score=${item.score.toFixed(2)} reasons=${sanitizeFreeText(item.reasons.join(', ') || 'matched history')}`);
       lines.push(`        tires.front.pressure=${formatValue(item.session.tires?.front?.pressure)} tires.rear.pressure=${formatValue(item.session.tires?.rear?.pressure)} conditions=${item.session.conditions}`);
       if (item.session.notes) {
-        lines.push(`        notes=${sanitizeFreeText(truncateAtWordBoundary(item.session.notes.trim(), 220))}`);
+        lines.push(`        notes=${contextNotesForPrompt(item.session.notes)}`);
       }
       if (item.environment) {
         lines.push(`        ambient_temperature_c=${item.environment.ambient_temperature_c ?? '—'} track_temperature_c=${item.environment.track_temperature_c ?? '—'}`);
@@ -396,7 +420,7 @@ function formatRaceEngineerContext(context: RaceEngineerContext | null | undefin
     context.recentFeedback.forEach((feedback, idx) => {
       lines.push(`    [${idx + 1}] session_id=${feedback.session_id} outcome=${feedback.outcome} confidence=${feedback.rider_confidence ?? '—'} symptoms=${sanitizeFreeText(feedback.symptoms.join(', ') || '—')}`);
       if (feedback.notes) {
-        lines.push(`        notes=${sanitizeFreeText(truncateAtWordBoundary(feedback.notes.trim(), 220))}`);
+        lines.push(`        notes=${contextNotesForPrompt(feedback.notes)}`);
       }
     });
   } else {
@@ -417,11 +441,10 @@ function formatRaceEngineerContext(context: RaceEngineerContext | null | undefin
   }
 
   if (context.telemetrySummary) {
-    const metricsJson = JSON.stringify(context.telemetrySummary.metrics);
     lines.push('  telemetry_summary:');
     lines.push(`    source: ${sanitizeFreeText(context.telemetrySummary.source)}`);
     lines.push(`    summary: ${sanitizeFreeText(context.telemetrySummary.summary ?? '(no summary)')}`);
-    lines.push(`    metrics: ${sanitizeFreeText(truncateAtWordBoundary(metricsJson, 700))}`);
+    lines.push(`    metrics: ${telemetryMetricsForPrompt(context.telemetrySummary.metrics)}`);
   } else {
     lines.push('  telemetry_summary: (none)');
   }
@@ -790,7 +813,7 @@ function collectRaceEngineerContextRiderText(
     pushRiderText(fields, disposition, `the track name ${suffix}`, item.session.track_name);
     pushRiderText(fields, disposition, `the front tyre pressure ${suffix}`, item.session.tires?.front?.pressure);
     pushRiderText(fields, disposition, `the rear tyre pressure ${suffix}`, item.session.tires?.rear?.pressure);
-    pushRiderText(fields, disposition, `the notes ${suffix}`, item.session.notes);
+    pushRiderText(fields, disposition, `the notes ${suffix}`, item.session.notes && contextNotesForPrompt(item.session.notes));
   }
 
   // Dated in the rider's zone exactly as the memory label above is, and worded
@@ -810,7 +833,7 @@ function collectRaceEngineerContextRiderText(
         ? { onMatch: 'refuse', author: 'previous_owner' }
         : { onMatch: 'skip', author: 'previous_owner', source: { kind: 'copiedFeedback', id: feedback.id } };
     pushRiderText(fields, disposition, `the symptoms ${suffix}`, feedback.symptoms.join(', '));
-    pushRiderText(fields, disposition, `the notes ${suffix}`, feedback.notes);
+    pushRiderText(fields, disposition, `the notes ${suffix}`, feedback.notes && contextNotesForPrompt(feedback.notes));
   }
 
   // Model-authored at insert, rider-writable after that. `authenticated` holds
@@ -870,13 +893,13 @@ function collectRaceEngineerContextRiderText(
     pushRiderText(fields, telemetry, 'the telemetry summary', context.telemetrySummary.summary);
     // "A numeric blob" is a convention this schema does not enforce: `metrics`
     // is unconstrained `jsonb` and `authenticated` holds insert and update on
-    // `telemetry_summaries`. The prompt prints `JSON.stringify(metrics)`, so
-    // that string is what gets screened.
+    // `telemetry_summaries`. The prompt prints it as JSON cut to length, so that
+    // string is what gets screened.
     pushRiderText(
       fields,
       telemetry,
       'the telemetry metrics',
-      JSON.stringify(context.telemetrySummary.metrics),
+      telemetryMetricsForPrompt(context.telemetrySummary.metrics),
     );
   }
 
