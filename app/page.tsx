@@ -14,7 +14,6 @@ export default function HomePage() {
   return (
     <div className="-mt-5 mx-[calc(50%-50vw)]">
       <section className="relative min-h-[calc(100svh-4.5rem)] overflow-hidden border-b border-white/5 px-4 pb-12 pt-10 sm:px-8 md:px-12">
-        {/* Photo: provenance unconfirmed - see PR discussion */}
         {/* Decorative rather than described: the headline and subhead carry the
             whole message, so announcing the backdrop only delays them. The two
             white shapes that used to sit here were dropped - they landed on the
@@ -50,43 +49,27 @@ export default function HomePage() {
           fill
           priority
           sizes="(min-aspect-ratio: 16/9) 100vw, 178vh"
-          className="object-cover object-[44%_45%] opacity-60"
+          className="object-cover object-[44%_45%]"
         />
-        {/* Same canvas fades as the login hero, plus one it does not need. That
-            hero is a 42svh band with its text on the bottom edge; this one is
-            full height with the text centred, so a top-and-bottom pair alone
-            leaves the headline over the brightest part of the frame. The third
-            fade runs left to right instead, which suits the composition: the
-            copy sits on near-canvas at the left and the bikes keep the right.
-            It has to reach further across a 390px phone, where the copy is full
-            width, than across the 1024px shell - hence the `lg:` stops. They are
-            at `lg:` and not `sm:` because 1024px is where the shell's max-w-5xl
-            cap makes that desktop assumption true; taking over at 640px left the
-            transparent right-hand end under the tail of a 72px headline that is
-            still near-full-width, and the second line measured 1.6:1 there.
-            That leaves 640-1023 on the phone's end stop, which is too light for
-            a headline this wide - so `sm:to-canvas/72` carries the band alone.
-            /72 is the lightest step that holds the ink-faint second line over
-            3:1 at every width in it (worst 3.03 at 740); /70 and /71 read as
-            clearing on a coarse sweep and dip to 2.95-2.99 around 690-750, which
-            is why the band was measured at 4px. It is bounded on both sides by
-            stops already here - `to-canvas/65` still governs below 640 and
-            `lg:to-transparent` above 1023 - so phone and desktop do not move.
-            The stops are percentages of a box that is now full bleed, so above
-            1024px they scale with the viewport while the copy stays on its
-            centred column. The `lg:via-[72%]` stop moves right 0.72px for every
-            viewport px and the headline's right edge (at most `50% + 320px`)
-            only 0.5px, so the copy's right-hand end, the part that came near
-            the transparent stop at 1024, sits under more scrim at every width
-            above it. Copy left of centre drifts toward the lighter middle of
-            the ramp instead, but stays over near-solid canvas. */}
-        <div className="absolute inset-x-0 top-0 h-[22%] bg-gradient-to-b from-canvas to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-canvas via-canvas/80 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/90 via-[55%] to-canvas/65 sm:to-canvas/72 lg:via-canvas/85 lg:via-[72%] lg:to-transparent" />
+        {/* The photo is drawn at full strength. Only its top and bottom edges
+            fade into the canvas, so it meets the header and the next section
+            without a seam; nothing dims the frame as a whole. */}
+        <div className="absolute inset-x-0 top-0 h-[12%] bg-gradient-to-b from-canvas to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-canvas to-transparent" />
         <div className="relative z-10 mx-auto flex min-h-[calc(100svh-11rem)] max-w-4xl flex-col justify-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-ink-faint">Founding beta · Motorcycle track days</p>
-          <h1 className="mt-5 max-w-3xl text-5xl font-black leading-[0.94] tracking-[-0.045em] text-ink sm:text-7xl">Know what changed.<br /><span className="text-ink-faint">Learn what worked.</span></h1>
-          <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-dim sm:text-lg">Log the setup, compare the result, and get conservative AI guidance grounded in your own track history.</p>
+          {/* The one dark area sits behind the copy: a blurred canvas panel on
+              a `w-fit` wrapper, so it follows the headline and the sentence at
+              every width instead of being pinned to stops of the hero box. Its
+              4rem overhang is over 2.5 times the 24px blur, which keeps the
+              panel at its full 90% under the text. Over a pure white photo
+              pixel that leaves rgb(33,33,35): 3.2:1 for the ink-faint line and
+              6.3:1 for the sentence, whatever the crop puts behind them. /90
+              is set by the gray line, which needs 88% to hold 3:1 over white. */}
+          <div className="relative w-fit max-w-full">
+            <div className="absolute -inset-16 -z-10 bg-canvas/90 blur-xl" />
+            <h1 className="max-w-3xl text-5xl font-black leading-[0.94] tracking-[-0.045em] text-ink sm:text-7xl">Know what changed.<br /><span className="text-ink-faint">Learn what worked.</span></h1>
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-dim sm:text-lg">Log your setup, compare sessions, and see what to try next.</p>
+          </div>
           {/* These two were hand-written anchors carrying a copy of the button
               utilities, so the page built the same control two ways - the
               waitlist CTA in the section below is the real component. The copy
