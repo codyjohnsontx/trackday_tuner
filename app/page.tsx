@@ -72,7 +72,7 @@ export default function HomePage() {
           {/* The one dark area: canvas behind the copy, running out to the left
               edge of the frame and shaped by `COPY_SHADE`. Over a white photo
               pixel it leaves 3.2:1 for the ink-faint line and 6.3:1 for the
-              sentence (90% shade), and 3.5:1 at the top of the first line. */}
+              sentence (90% shade), and 4:1 at the top of the first line (55%). */}
           <div className="relative w-fit max-w-full">
             <div
               className="absolute -left-[100vw] -right-32 -z-10 bg-canvas"
