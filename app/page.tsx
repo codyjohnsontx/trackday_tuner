@@ -3,6 +3,18 @@ import { ArrowRight, Gauge, History, Sparkles } from 'lucide-react';
 import { WaitlistForm } from '@/components/beta/waitlist-form';
 import { Button } from '@/components/ui/button';
 
+// Mask for the shade behind the hero copy: full under the gray headline line
+// and the sentence, lighter over the first line, and fading out over `UP`
+// above, `DOWN` below and 8rem to the right, so it shows no edge. `at(f)` is
+// the point `f` of the way down the copy, in the shade's own box.
+const UP = 'clamp(6rem, 12vw, 11rem)';
+const DOWN = '12rem';
+const at = (f: number) => `calc(${f * 100}% + ${1 - f} * ${UP} - ${f} * ${DOWN})`;
+const COPY_SHADE = [
+  `linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.14) calc(${UP} / 2), rgb(0 0 0 / 0.55) ${at(0)}, rgb(0 0 0 / 0.9) ${at(0.27)}, rgb(0 0 0 / 0.9) ${at(1)}, rgb(0 0 0 / 0.3) calc(100% - ${DOWN} / 2), transparent)`,
+  'linear-gradient(to right, #000 calc(100% - 8rem), rgb(0 0 0 / 0.3) calc(100% - 4rem), transparent)',
+].join(', ');
+
 export default function HomePage() {
   // Full bleed: `calc(50% - 50vw)` walks from the edge of `main`'s content box
   // out to the viewport edge, past its padding AND the shell's 1024px cap
@@ -57,16 +69,15 @@ export default function HomePage() {
         <div className="absolute inset-x-0 top-0 h-[12%] bg-gradient-to-b from-canvas to-transparent" />
         <div className="absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-canvas to-transparent" />
         <div className="relative z-10 mx-auto flex min-h-[calc(100svh-11rem)] max-w-4xl flex-col justify-center">
-          {/* The one dark area sits behind the copy: a blurred canvas panel on
-              a `w-fit` wrapper, so it follows the headline and the sentence at
-              every width instead of being pinned to stops of the hero box. Its
-              4rem overhang is over 2.5 times the 24px blur, which keeps the
-              panel at its full 90% under the text. Over a pure white photo
-              pixel that leaves rgb(33,33,35): 3.2:1 for the ink-faint line and
-              6.3:1 for the sentence, whatever the crop puts behind them. /90
-              is set by the gray line, which needs 88% to hold 3:1 over white. */}
+          {/* The one dark area: canvas behind the copy, running out to the left
+              edge of the frame and shaped by `COPY_SHADE`. Over a white photo
+              pixel it leaves 3.2:1 for the ink-faint line and 6.3:1 for the
+              sentence (90% shade), and 3.5:1 at the top of the first line. */}
           <div className="relative w-fit max-w-full">
-            <div className="absolute -inset-16 -z-10 bg-canvas/90 blur-xl" />
+            <div
+              className="absolute -left-[100vw] -right-32 -z-10 bg-canvas"
+              style={{ top: `calc(-1 * ${UP})`, bottom: `calc(-1 * ${DOWN})`, maskImage: COPY_SHADE, maskComposite: 'intersect' }}
+            />
             <h1 className="max-w-3xl text-5xl font-black leading-[0.94] tracking-[-0.045em] text-ink sm:text-7xl">Know what changed.<br /><span className="text-ink-faint">Learn what worked.</span></h1>
             <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-dim sm:text-lg">Log your setup, compare sessions, and see what to try next.</p>
           </div>
