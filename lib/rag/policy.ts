@@ -268,14 +268,24 @@ function supportedHighConfidence(
 }
 
 /**
- * Confidence the rider's own data does not back. A citation of a session they
+ * What the page prints beside a low confidence when `lacksSessionData` holds,
+ * whether the policy lowered the answer or the model had already said low. It
+ * claims only what that rule checks: lap times, hot pressures and tire names
+ * are not counted there, so it says "settings or notes" and never "nothing
+ * logged".
+ */
+export const NO_SESSION_DATA_REASON =
+  'Low, because this answer cites no settings or notes from your logged sessions.';
+
+/**
+ * An answer the rider's own data does not back. A citation of a session they
  * left blank is verified but is not data, so it does not lift the answer.
  */
-function confidentWithoutSessionData(
+function lacksSessionData(
   advice: AdviceResponse,
   loggedData: LoggedSessionData | undefined,
 ): boolean {
-  if (!loggedData || loggedData.hasData || advice.confidence === 'low') return false;
+  if (!loggedData || loggedData.hasData) return false;
   return !hasVerifiedPersonalEvidence(advice, loggedData.sessionIds);
 }
 
@@ -387,9 +397,11 @@ export function evaluateAdvicePolicy(input: AdvicePolicyInput): AdvicePolicyEval
     confidenceViolations.push('high_confidence_without_support');
     confidence = 'medium';
   }
-  if (confidentWithoutSessionData(advice, input.loggedData)) {
-    confidenceViolations.push('no_session_data');
+  if (lacksSessionData(advice, input.loggedData)) {
+    // An answer that was already low is not a violation, but the reason holds.
+    if (advice.confidence !== 'low') confidenceViolations.push('no_session_data');
     confidence = 'low';
+    advice.confidence_reason = NO_SESSION_DATA_REASON;
   }
   if (confidenceViolations.length > 0) {
     return {

@@ -57,6 +57,7 @@ export function AdviceReport({ advice, summaryHeading, refusal, emptyChangesMess
   const hasRecommendations = advice.recommended_changes.length > 0;
   const premiseRejection = advice.premise_rejection?.trim();
   const unverifiedEvidenceNotice = advice.unverified_evidence_notice?.trim();
+  const lowConfidenceReason = advice.confidence === 'low' ? advice.confidence_reason?.trim() : undefined;
 
   return (
     <div className="space-y-4">
@@ -85,6 +86,7 @@ export function AdviceReport({ advice, summaryHeading, refusal, emptyChangesMess
             <p className="mt-1 text-xs uppercase tracking-wide text-ink-faint">
               Confidence: <span className="text-ink-dim">{advice.confidence}</span>
             </p>
+            {lowConfidenceReason ? <p className="mt-1 text-sm text-ink-dim">{lowConfidenceReason}</p> : null}
           </div>
 
           {hasRecommendations ? (
