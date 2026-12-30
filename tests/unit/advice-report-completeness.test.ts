@@ -90,6 +90,7 @@ function everyRiderFacingString(value: AdviceResponse): string[] {
   return [
     ...(premiseRejection ? [premiseRejection] : []),
     value.summary,
+    ...(value.confidence_reason ? [value.confidence_reason] : []),
     ...value.recommended_changes.map((change) => change.magnitude),
     ...value.recommended_changes.map((change) => change.reason),
     ...value.tradeoffs,
@@ -139,6 +140,22 @@ describe('AdviceReport renders the whole response', () => {
     );
     expect(emptyHtml).toContain('Personal evidence');
     expect(emptyHtml).toContain(notice);
+  });
+
+  it('says why confidence is low, only when it is low and a reason came with it', () => {
+    const reason = 'Low, because this answer cites no settings or notes.';
+    const report = (value: AdviceResponse) =>
+      render(createElement(AdviceReport, { advice: value, summaryHeading: 'Plan', refusal: REFUSAL_COPY }));
+
+    const low = advice({ confidence: 'low', confidence_reason: reason });
+    expectComplete(report(low), low);
+    expect(report(advice({ confidence: 'medium', confidence_reason: reason }))).not.toContain(reason);
+
+    // An answer from before the field existed, or a low the model chose alone.
+    const bare = report(advice({ confidence: 'low' }));
+    expect(bare).toContain('>low</span>');
+    expect(bare).toBe(report(advice({ confidence: 'low', confidence_reason: null })));
+    expect(bare).not.toContain('because');
   });
 
   it('renders identifiers as labels a rider reads', () => {

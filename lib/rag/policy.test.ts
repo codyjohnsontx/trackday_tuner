@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AdviceResponse } from '@/lib/rag/schema';
-import { UNVERIFIED_EVIDENCE_NOTICE, evaluateAdvicePolicy } from '@/lib/rag/policy';
+import { NO_SESSION_DATA_REASON, UNVERIFIED_EVIDENCE_NOTICE, evaluateAdvicePolicy } from '@/lib/rag/policy';
 
 // The default summary describes rather than instructs. It used to read "Drop
 // front pressure 0.5 psi.", which is an actionable delta, and every empty-plan
@@ -717,6 +717,34 @@ describe('evaluateAdvicePolicy with nothing logged', () => {
     const result = evaluate({ confidence: 'low' });
     expect(result.decision).toBe('allow');
     expect(result.violations).toEqual([]);
+  });
+
+  it.each(['low', 'medium', 'high'] as const)('gives the reason when the model said %s', (confidence) => {
+    expect(evaluate({ confidence }).advice.confidence_reason).toBe(NO_SESSION_DATA_REASON);
+    expect(evaluate({ confidence, personal_evidence: citing(BLANK) }).advice.confidence_reason).toBe(
+      NO_SESSION_DATA_REASON,
+    );
+  });
+
+  it.each([
+    ['the session holds data', {}, { hasData: true, sessionIds: [LOGGED] }],
+    ['the answer cites a session holding data', { personal_evidence: citing(LOGGED) }, undefined],
+  ])('gives no reason for a low the model chose alone when %s', (_label, overrides, loggedData) => {
+    const result = evaluate({ confidence: 'low', ...overrides }, loggedData);
+    expect(result.advice.confidence).toBe('low');
+    expect(result.advice.confidence_reason).toBeUndefined();
+  });
+
+  it('gives no reason for a high answer lowered only to medium', () => {
+    const result = evaluate({ confidence: 'high' }, { hasData: true, sessionIds: [LOGGED] });
+    expect(result.advice.confidence).toBe('medium');
+    expect(result.advice.confidence_reason).toBeUndefined();
+  });
+
+  it('gives no confidence reason on a refusal, which states its own', () => {
+    const result = evaluate({ refusal: 'Outside setup advice.', recommended_changes: [] });
+    expect(result.advice.confidence).toBe('low');
+    expect(result.advice.confidence_reason).toBeUndefined();
   });
 
   it('still refuses an unsafe change rather than serving it at low confidence', () => {

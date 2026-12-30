@@ -83,6 +83,13 @@ export interface AdviceResponse {
    * the policy writes it.
    */
   unverified_evidence_notice?: string | null;
+  /**
+   * Why `confidence` is low, as a sentence for the rider. Only
+   * `evaluateAdvicePolicy` writes it, and only for a reason it established, so
+   * it is NOT in `adviceResponseJsonSchema`. Absent when the model chose low
+   * alone, on a refusal, and on answers stored before the field existed.
+   */
+  confidence_reason?: string | null;
 }
 
 export const adviceResponseJsonSchema = {

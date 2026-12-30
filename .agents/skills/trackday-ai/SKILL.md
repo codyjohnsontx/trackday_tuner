@@ -590,7 +590,9 @@ neither does the `data_used` the model claims. A field counts only when
 compound are printed and still do not count, and neither do lap times alone. A session printed only in `similar_sessions`
 counts for its cold pressures and notes, not its suspension. The `prepare*` functions return
 `loggedData` beside the prompt; a day plan has no session of its own, so any
-recent session holding data is enough.
+recent session holding data is enough. The same rule sets `confidence_reason`, the sentence
+`AdviceReport` prints beside a low confidence, also when the model had already said low (no
+violation is recorded then). A low the model chose alone carries no reason and the page adds none.
 
 **An empty `recommended_changes` list is checked as prose.** `evaluateAdvicePolicy`
 validates component, direction and magnitude by iterating the structured field, so

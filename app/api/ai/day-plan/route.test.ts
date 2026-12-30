@@ -37,7 +37,7 @@ vi.mock('@/lib/rag/advice', () => ({
 
 import { POST } from '@/app/api/ai/day-plan/route';
 import { DayPlanAdviceResult } from '@/components/ai/day-plan-panel';
-import { UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
+import { NO_SESSION_DATA_REASON, UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
 import type { PreparedAdvicePrompt } from '@/lib/rag/prompt';
 import type { AdviceResponse } from '@/lib/rag/schema';
 import { createTrackNameQuery } from '@/tests/unit/helpers/track-name-query';
@@ -652,6 +652,7 @@ describe('POST /api/ai/day-plan with nothing logged', () => {
 
     expect(body.advice.refusal).toBeNull();
     expect(body.advice.confidence).toBe('low');
+    expect(body.advice.confidence_reason).toBe(NO_SESSION_DATA_REASON);
     const row = aiRequests.find((entry) => entry.request_id === body.request_id);
     expect(row?.status).toBe('ok_confidence_downgraded');
     expect(row?.policy_violations).toContain('no_session_data');

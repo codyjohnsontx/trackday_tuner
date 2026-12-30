@@ -51,7 +51,7 @@ vi.mock('@/lib/rag/race-engineer-context', async (importOriginal) => ({
 }));
 
 import { POST } from '@/app/api/ai/tuning-advice/route';
-import { UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
+import { NO_SESSION_DATA_REASON, UNVERIFIED_EVIDENCE_NOTICE } from '@/lib/rag/policy';
 import type { AdviceResponse } from '@/lib/rag/schema';
 
 const USER_ID = '11111111-1111-1111-1111-111111111111';
@@ -406,6 +406,7 @@ describe('the race engineer answers the questions it suggests', () => {
       expect(body.advice.refusal).toBeNull();
       expect(body.advice.recommended_changes).toHaveLength(1);
       expect(body.advice.confidence).toBe(confidence);
+      expect(body.advice.confidence_reason).toBe(confidence === 'low' ? NO_SESSION_DATA_REASON : undefined);
       expect(rows.at(-1)?.policy_violations).toEqual(confidence === 'low' ? ['no_session_data'] : []);
     });
   });
